@@ -1244,6 +1244,11 @@ class Session:
                             result = await b.run(routine.request)
                 finally:
                     self.planning = None
+            if getattr(b, "zoom_report", ""):
+                report = b.zoom_report
+                if b.window_plan and b.window_plan.clicked:
+                    report += ", closure verified" if b.window_plan.verified else ", closure unverified"
+                log(f"task {t.id} automatic zoom: {report}")
             if b.cfg.guide:
                 shown = "; ".join(b.confirmed)
                 self.guide_history.append((t.title[:300], shown[:600] or "(nothing)"))

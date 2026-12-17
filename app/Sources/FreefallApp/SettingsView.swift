@@ -258,7 +258,7 @@ struct SettingsView: View {
                         .disabled(!state.canUseAllDisplays && !state.allDisplays)
                     if state.allDisplays && state.canUseAllDisplays {
                         Toggle("Adaptive zoom", isOn: $state.adaptiveZoom)
-                        Text("Ask to zoom in on a monitor or app. Freefall can fetch a close-up automatically when it identifies the display.")
+                        Text("Freefall looks for a named app and requests a fresh close-up before planning. Guide only points. Drive checks the close button before clicking.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                     Text("Shares every visible window across all monitors with the local model. Use Drive, Guide or Dry-run with Local and automatic brain startup. Off after quitting.")

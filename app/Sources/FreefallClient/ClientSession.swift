@@ -270,7 +270,7 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
-        if overview != nil && config.adaptiveZoom { c.append("overview.detail") }
+        if overview != nil && config.adaptiveZoom { c += ["overview.detail", "overview.window"] }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -665,6 +665,18 @@ public final class ClientSession {
     }
 
     func answerAX(_ q: AXQuery) {
+        if q.zoom_request != nil || q.zoom_check != nil {
+            guard let overview, config.adaptiveZoom, config.usesOverview, !stopped,
+                  framesHeld == nil, capturer?.stopped == false else { return }
+            axWork.async { [weak self] in
+                let reply = ZoomWindow.query(q, layout: overview)
+                DispatchQueue.main.async {
+                    guard let self, !self.stopped, self.framesHeld == nil, self.mayTalk else { return }
+                    self.send(EventType.axResult, reply)
+                }
+            }
+            return
+        }
         // A session with a target app answers about that target only (in
         // Private mode, the process the capture is bound to); the query's own
         // `app` is ignored.
@@ -1256,6 +1268,10 @@ public final class ClientSession {
             finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
             return
         }
+        if cmd.close_window != nil && (config.mode != .drive || !config.usesOverview || !config.adaptiveZoom || command.element != nil) {
+            finish(cmd, ExecOutcome(ok: false, error: "invalid_close_target", via: "none"))
+            return
+        }
         if command.element != nil {
             runElement(cmd, command, backend: backend, ticket: ticket)
             return
@@ -1317,6 +1333,11 @@ public final class ClientSession {
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
+            if let id = cmd.close_window, !ZoomWindow.validClose(id, command: command, mapping: mapping) {
+                DispatchQueue.main.async { self.finish(cmd, ExecOutcome(ok: false, error: "close_target_changed", via: "none")) }
+                return
+            }
+            guard self.generation == ticket else { return }
             let out = backend.execute(command, mapping: mapping)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }

@@ -17,9 +17,10 @@ from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Co
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
-from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
+from ..safety.gate import MODIFIER_KEYS, SafetyGate, Verdict, _unside
 from ..tasks.routines import Recording
 from ..types import Frame
+from . import window_zoom
 
 
 def detail_frame(observed, cmd, frame):
@@ -190,6 +191,11 @@ class WireGate(SafetyGate):
     def mouse_held(self, held=()):
         return super().mouse_held(set(held) | self.reported_held())
 
+    def closes(self, cmd):
+        if cmd.args.get("_window_close"):
+            return "close the identified window"
+        return super().closes(cmd)
+
     async def ask(self, cmd, verdict):
         s = self.s
         key = uuid.uuid4().hex
@@ -202,6 +208,8 @@ class WireGate(SafetyGate):
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
+        if cmd.args.get("_window_close"):
+            what = "Close the identified window on monitor " + str(cmd.args["_monitor"]) + "?"
         approved = await s.request(
             key,
             "confirm.request",
@@ -215,6 +223,8 @@ class WireGate(SafetyGate):
         return approved is True
 
     async def finalize(self, cmd, v):
+        if cmd.args.get("_window_close") and v.action == "allow":
+            v = Verdict("confirm", "close the identified window")
         v = self.ordered_verdict(cmd, v)
         s = self.s
         await s.emit(
@@ -326,6 +336,8 @@ class WireSink(Executor):
         )
         if cmd.verb == "inspect" and frame.meta.get("adaptive_zoom") and s.frame_guard is None:
             item["detail"] = True
+        if cmd.verb == "click" and cmd.args.get("_window_close"):
+            item["close_window"] = cmd.args["_window_close"]
         if point := target(cmd, frame):
             item["target"] = point
         if cmd.verb == "copy":
@@ -446,6 +458,63 @@ class SessionBrain(Brain):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
 
+    window_plan = None
+    window_checked = False
+    zoom_report = ""
+    window_actions_blocked = False
+
+    async def prepare_window(self, turn, frame):
+        s = self.executor.s
+        task = self.transcript[-1] if self.transcript else self.task
+        if self.window_checked or not window_zoom.enabled(s, frame, task) or self._stopping():
+            return
+        self.window_checked = True
+        self.zoom_report = "no unique window or numbered monitor"
+        reply = await window_zoom.query(s, zoom_request=task[:2000])
+        if self._stopping():
+            return
+        target = window_zoom.WindowPlan.read(reply, frame, task)
+        if not target:
+            if reply.get("zoom_status") == "ambiguous" or window_zoom.close_requested(task):
+                self.window_actions_blocked = True
+                self.feedback.append("No unique window was found. Ask which window to use. Do not act.")
+                return
+            region = window_zoom.monitor_region(task, frame)
+            if region is None:
+                return
+            monitor, line = region
+        else:
+            self.window_plan = target
+            monitor, line = target.monitor, target.inspect
+        now = self.clock.now()
+        cmd = parse_line(line, width=frame.width, height=frame.height)
+        timing = ActionTiming(turn, 0, line, frame.t, now, now, now, now)
+        await self._dispatch(cmd, timing, frame)
+        if self._stopping():
+            return
+        fresh = any(im.label.startswith("fresh close-up") for im in self.extra_images)
+        self.zoom_report = f"monitor {monitor}, " + ("fresh close-up" if fresh else "overview crop only")
+        if not fresh:
+            self.window_actions_blocked = True
+            self.feedback.append("Fresh window detail unavailable. Explain the limitation without acting.")
+            return
+        self.hints.append(
+            f"The requested area is on monitor {monitor}. Its close-up is already supplied. "
+            "Use the full overview coordinates for actions and marks."
+        )
+        if target and target.closing:
+            if target.close is None:
+                self.window_actions_blocked = True
+                self.hints.append("Close button unavailable or obscured. Ask the user to uncover it. Do not guess.")
+            else:
+                x, y = target.close
+                self.hints.append(
+                    f"Native close button in overview pixels: {x} {y}. "
+                    + (f"Guide only: point at {x} {y}, never act." if self.cfg.guide else
+                       f"If the view agrees and closing is requested, use exactly click {x} {y} then done. "
+                       "No shortcuts or other actions. Ask if unsure.")
+                )
+
     def frontmost_app(self):
         """The client's last report (client.state); None in Private mode when
         another app is in front, or before the first report."""
@@ -526,6 +595,17 @@ class SessionBrain(Brain):
         return el
 
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
+        target_window = self.window_plan
+        if not self._releasing and not self.cfg.guide and (cmd.verb in MUTATING or cmd.verb in ("point", "move")):
+            closing = target_window and target_window.closing and self.executor.s.mode == "drive"
+            if self.window_actions_blocked or (closing and not target_window.accepts(cmd)):
+                if assessment is not None:
+                    assessment.cancel()
+                self.killswitch.trigger("Window or close control could not be confirmed. No further input sent.")
+                return
+            if closing:
+                cmd.args["_window_close"] = target_window.window
+                cmd.args["_monitor"] = target_window.monitor
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
             # one comes back through this method (cmd id, gate, client ack).
@@ -598,6 +678,12 @@ class SessionBrain(Brain):
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
             self._recoveries = 0
+            if cmd.args.get("_window_close"):
+                target_window.clicked = True
+                if not await target_window.check_closed(s, self._stopping):
+                    self.killswitch.trigger("The window is still present or its closure could not be verified.")
+                else:
+                    self._done_summary = "Verified the target window closed."
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None
                 if cmd.verb in COORD_VERBS:
@@ -667,13 +753,27 @@ class SessionBrain(Brain):
                 await self.report(t)
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
+    async def _verify_done(self, summary):
+        if self.window_plan and self.window_plan.verified:
+            return 1.0
+        return await super()._verify_done(summary)
+
     async def _turn(self, turn):
+        await self.prepare_window(turn, self.ring.newest())
+        if self._stopping():
+            return 0, True
         result = await super()._turn(turn)
         await self.report_updates()
         return result
 
     async def run(self, task):
         result = await super().run(task)
+        if self.executor.s.mode == "drive" and result.status == "done":
+            if self.window_actions_blocked or (self.window_plan and self.window_plan.closing and not self.window_plan.verified):
+                result.status = "unverified"
+                result.error = "Could not verify the requested window action."
+            elif self.window_plan and self.window_plan.verified:
+                result.summary = "Verified the target window closed."
         await self.report_updates()
         return result
 

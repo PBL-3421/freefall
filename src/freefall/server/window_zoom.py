@@ -1,0 +1,110 @@
+"""One local, read-only window lookup before the planner sees a task."""
+
+import asyncio
+import re
+import uuid
+from dataclasses import dataclass
+
+from ..brain.auto_zoom import overview_tiles
+
+_CLOSE = re.compile(r"\bclose\s+(?!up\b|to\b)", re.I)
+_MONITOR = re.compile(r"\b(?:screen|display|monitor)\s*#?\s*(\d{1,2})\b", re.I)
+_NEGATED = re.compile(r"\b(?:don't|don’t|do not|never|without|avoid)\s+(?:\w+\s+){0,2}clos(?:e|ing)\b", re.I)
+_SKIP = re.compile(r"\b(?:do not|don't|never|without|no)\s+(?:automatically\s+)?(?:zoom|magnify|inspect)\b", re.I)
+
+
+def close_requested(task):
+    return bool(_CLOSE.search(task)) and not _NEGATED.search(task)
+
+
+def monitor_region(task, frame):
+    """A single numbered screen can be inspected even without an app name."""
+    numbers = _MONITOR.findall(task)
+    if len(numbers) != 1 or re.search(r"\d\s*(?:and|or|,)\s*#?\d", task, re.I):
+        return None
+    number = int(numbers[0])
+    tiles = overview_tiles(frame.meta.get("overview"), frame.width, frame.height)
+    if not 1 <= number <= len(tiles):
+        return None
+    x, y, r, b = tiles[number - 1]
+    return number, f"inspect {x} {y} {r - x + 1} {b - y + 1}"
+
+
+def enabled(s, frame, task):
+    return (
+        frame is not None and frame.meta.get("adaptive_zoom") and frame.meta.get("display") == 0
+        and "overview.window" in s.capabilities and "ax.query" in s.capabilities
+        and s.capture_mode == "screen" and not s.target_app and not s.local
+        and s.frame_guard is None and not _SKIP.search(task)
+    )
+
+
+async def query(s, **fields):
+    key = "ax_" + uuid.uuid4().hex
+    reply = await s.request(key, "ax.query", 3, query_id=key, **fields)
+    return reply if isinstance(reply, dict) else {}
+
+
+@dataclass
+class WindowPlan:
+    window: int
+    region: tuple
+    monitor: int
+    close: tuple | None
+    closing: bool
+    clicked: bool = False
+    verified: bool = False
+
+    @property
+    def inspect(self):
+        return "inspect " + " ".join(map(str, self.region))
+
+    @classmethod
+    def read(cls, reply, frame, task):
+        if reply.get("zoom_status") != "found" or reply.get("frame") != [frame.width, frame.height]:
+            return None
+        wid, windows = reply.get("zoom_id"), reply.get("windows")
+        if type(wid) is not int or not 0 < wid <= 0xFFFFFFFF or not isinstance(windows, list) or len(windows) != 1:
+            return None
+        rect = windows[0]
+        if not isinstance(rect, list) or len(rect) != 4 or not all(type(v) is int for v in rect):
+            return None
+        x, y, w, h = rect
+        if min(w, h) < 1:
+            return None
+        tiles = overview_tiles(frame.meta.get("overview"), frame.width, frame.height)
+        for i, (a, b, c, d) in enumerate(tiles, 1):
+            if a <= x and b <= y and x + w <= c + 1 and y + h <= d + 1:
+                p = reply.get("zoom_close")
+                close = None
+                if isinstance(p, list) and len(p) == 2 and all(type(v) is int for v in p):
+                    if x <= p[0] < x + w and y <= p[1] < y + h:
+                        close = tuple(p)
+                name = reply.get("app")
+                closing = close_requested(task) and isinstance(name, str) and bool(name) and bool(
+                    re.search(r"\bclose\s+(?:the\s+)?(?:window (?:of|for) )?" + re.escape(name)
+                              + r"(?:\s+window)?(?:[.?!,]|$|\s+(?:please|on|and)\b)", task, re.I)
+                )
+                return cls(wid, tuple(rect), i, close, closing)
+        return None
+
+    def accepts(self, cmd):
+        a = cmd.args
+        return (
+            not self.clicked and self.close is not None and cmd.verb == "click"
+            and (a.get("x"), a.get("y")) == self.close and a.get("button") == "left" and a.get("count") == 1
+        )
+
+    async def check_closed(self, s, stopped):
+        # An off-screen or minimized window is still present in the full window list.
+        for delay in (0.15, 0.35, 0.6, 0.9):
+            await asyncio.sleep(delay)
+            if stopped():
+                return False
+            result = await query(s, zoom_check=self.window)
+            if result.get("zoom_status") == "closed":
+                self.verified = True
+                return True
+            if result.get("zoom_status") != "present":
+                break
+        return False
