@@ -9,6 +9,8 @@ def test_overview_orders_negative_origins_and_handles_gaps():
         3: dict(origin=[-1920, 840], width_pt=1920, height_pt=1080),
     }
     hint = overview_hint(displays, 2560, 781)
+    assert "inspect" not in hint
+    assert "2: inspect 1475 391 694 390" in overview_hint(displays, 2560, 781, zoom=True)
     assert "1: 0,87 to 390,780" in hint
     assert "2: 1475,391 to 2168,780" in hint
     assert "3: 2169,87 to 2559,780" in hint

@@ -299,7 +299,7 @@ def system_prompt(
     return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
 
 
-def overview_hint(displays, width, height):
+def overview_hint(displays, width, height, *, zoom=False):
     """Only numeric bounds enter the prompt. Display zero is the virtual desktop."""
     if not isinstance(displays, dict) or 0 not in displays or not 1 < len(displays) <= 65:
         return ""
@@ -328,6 +328,11 @@ def overview_hint(displays, width, height):
     except (KeyError, ValueError, TypeError, OverflowError):
         return ""
     regions = "; ".join(f"{i}: {a},{b} to {c},{d}" for i, (a, b, c, d) in enumerate(sorted(tiles), 1))
+    if zoom:
+        regions += ". Full-monitor zoom commands: " + "; ".join(
+            f"{i}: inspect {a} {b} {c - a + 1} {d - b + 1}"
+            for i, (a, b, c, d) in enumerate(sorted(tiles), 1)
+        )
     return (
         f"Desktop overview of {len(tiles)} monitors. Use coordinates across the entire image, "
         f"never relative to one monitor. Avoid gaps. Monitor bounds (top left to bottom right): {regions}"
@@ -383,9 +388,19 @@ def build_context(
         screen += "; write every X Y on the 0-1000 grid"
     lines.append(screen)
     if frame.meta.get("display") == 0 and frame.meta.get("overview"):
-        hint = overview_hint(frame.meta["overview"], 1000 if grid else frame.width, 1000 if grid else frame.height)
+        hint = overview_hint(
+            frame.meta["overview"], 1000 if grid else frame.width, 1000 if grid else frame.height,
+            zoom=bool(frame.meta.get("adaptive_zoom")) and not grid,
+        )
         if hint:
             lines.append(hint)
+            if frame.meta.get("adaptive_zoom") and not grid:
+                lines.append(
+                    "To read small text, first copy the exact full-monitor inspect command above and end "
+                    "the turn. For finer detail inspect X Y W H (top left, width, height) within one monitor. "
+                    "A fresh close-up can arrive next turn. Use the overview for all action coordinates. "
+                    "If the views disagree, inspect again before acting."
+                )
     if cursor_px is not None:
         cx, cy = cursor_px
         if grid:

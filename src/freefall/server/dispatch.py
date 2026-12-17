@@ -19,6 +19,31 @@ from ..platforms import resolve_platform
 from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
+from ..types import Frame
+
+
+def detail_frame(observed, cmd, frame):
+    """Only a bounded JPEG, labelled with the originating overview rectangle."""
+    data = observed.get("detail_jpeg") if isinstance(observed, dict) else None
+    if not isinstance(data, str) or not 0 < len(data) <= 4_000_000:
+        return None
+    a = cmd.args
+    x, y, w, h = (a[k] for k in ("x", "y", "w", "h"))
+    if min(x, y) < 0 or min(w, h) < 1 or x + w > frame.width or y + h > frame.height:
+        return None
+    try:
+        jpeg = base64.b64decode(data, validate=True)
+        with Image.open(BytesIO(jpeg), formats=["JPEG"]) as image:
+            iw, ih = image.size
+            if not (8 <= iw <= 1920 and 8 <= ih <= 1920) or (iw <= w and ih <= h):
+                return None
+            if not math.isclose(iw / ih, w / h, rel_tol=0.08):
+                return None
+            image.load()
+    except (ValueError, OSError, Image.DecompressionBombError, SyntaxError):
+        return None
+    label = f"fresh close-up of overview pixels {(x, y, x + w, y + h)} at {iw}x{ih}"
+    return Frame(jpeg, iw, ih, frame.t, label=label)
 
 
 def target(cmd, frame):
@@ -299,6 +324,8 @@ class WireSink(Executor):
             frame_seq=frame.seq,
             mode=s.mode,
         )
+        if cmd.verb == "inspect" and frame.meta.get("adaptive_zoom") and s.frame_guard is None:
+            item["detail"] = True
         if point := target(cmd, frame):
             item["target"] = point
         if cmd.verb == "copy":
@@ -354,6 +381,8 @@ class WireSink(Executor):
         )
         result = ExecResult(cmd, posted_t=s.clock.now(), posted_client_t=client_t)
         observed = reply.get("observed")
+        if item.get("detail") and s.frame_guard is None and s.frame_hold(frame) is None and not self.stopping():
+            result.detail = detail_frame(observed, cmd, frame)
         if cmd.verb == "open" and s.mode == "drive" and isinstance(observed, dict):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:

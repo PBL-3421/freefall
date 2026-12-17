@@ -580,6 +580,8 @@ class Session:
         meta = {"client_ts": ts, "display": self.display}
         if self.display == 0 and 0 in self.displays and 1 < len(self.displays) <= 65:
             meta["overview"] = self.displays
+            if "overview.detail" in self.capabilities and self.capture_mode == "screen" and self.frame_guard is None:
+                meta["adaptive_zoom"] = True
         if self._frame_generation:
             meta["hold_generation"] = self._frame_generation if self.frames_held is None else -1
         self.ring.push(

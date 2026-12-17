@@ -214,6 +214,9 @@ final class AppState: ObservableObject {
     /// mode, only `privateApp`'s windows.
     // Deliberately session-only: a new launch never silently broadens capture.
     @Published var allDisplays = false { didSet { if oldValue != allDisplays { captureChanged(true) } } }
+    @Published var adaptiveZoom = true {
+        didSet { captureChanged(allDisplays && oldValue != adaptiveZoom) }
+    }
     var canUseAllDisplays: Bool {
         captureMode == .screen && provider == "Local" && autoStartBrain &&
             Disclosure.localServer(baseURL: localBaseURL) == nil && !live && !wantsLive && mode != .background
@@ -928,6 +931,7 @@ final class AppState: ObservableObject {
         cfg.driveConsent = driveConsent
         cfg.captureMode = captureMode
         cfg.allDisplays = allDisplays && canUseAllDisplays && cfg.ownerToken != nil
+        cfg.adaptiveZoom = cfg.allDisplays && adaptiveZoom
         cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
         cfg.confirmations = confirmRisky
         cfg.confirmCountdown = Double(countdown)

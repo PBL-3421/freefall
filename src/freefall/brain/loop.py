@@ -1350,6 +1350,7 @@ class Brain:
         # A note belongs to the task at dispatch, even if the active task
         # changes while we wait for the client to accept the command. A CLI
         # run keeps its notes on its own task (note_task_id).
+        crop_index = len(self.extra_images)
         note_task_id: int | None = None
         if cmd.verb == "note":
             if self.note_task_id is not None:
@@ -1461,6 +1462,9 @@ class Brain:
                 if res.error == STOPPED_BEFORE_SEND:
                     self._skip_stopped(cmd, timing, held)
                     return
+        # Keep the original crop for older clients, held frames and failed captures.
+        if cmd.verb == "inspect" and crop_index < len(self.extra_images) and res.detail is not None:
+            self.extra_images[crop_index] = res.detail
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if moves_focus(cmd):
             self._note_focus_moved()

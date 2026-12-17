@@ -256,6 +256,11 @@ struct SettingsView: View {
                 if state.captureMode == .screen {
                     Toggle("All displays", isOn: $state.allDisplays)
                         .disabled(!state.canUseAllDisplays && !state.allDisplays)
+                    if state.allDisplays && state.canUseAllDisplays {
+                        Toggle("Adaptive zoom", isOn: $state.adaptiveZoom)
+                        Text("When the local model asks to inspect a region, send a fresh close-up from that display.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
                     Text("Shares every visible window across all monitors with the local model. Use Drive, Guide or Dry-run with Local and automatic brain startup. Off after quitting.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }

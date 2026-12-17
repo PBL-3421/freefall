@@ -25,6 +25,7 @@ public struct SessionConfig {
     public var confirmCountdown: Double = 10
     public var capture = CaptureOptions()
     public var allDisplays = false
+    public var adaptiveZoom = false
     var usesOverview: Bool {
         allDisplays && captureEnabled && captureMode == .screen && targetApp == nil &&
             capture.targetApp == nil && ownerToken != nil && (mode == .drive || mode == .dryRun || mode == .guide)
@@ -269,6 +270,7 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
+        if overview != nil && config.adaptiveZoom { c.append("overview.detail") }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -1262,6 +1264,21 @@ public final class ClientSession {
             // No screen point to act on, so no stale check: the picture is the
             // frame region the model chose, cut by the brain.
             finish(cmd, backend.copyPicture(cmd.image.flatMap { Data(base64Encoded: $0.png) }))
+            return
+        }
+        if cmd.detail == true, config.adaptiveZoom, let overview, let c = capturer,
+           let region = DetailRegion(command, layout: overview) {
+            Task { [weak self] in
+                let data = try? await c.detail(region, layout: overview)
+                await MainActor.run {
+                    guard let self, self.generation == ticket, self.capturer === c else { return }
+                    var out = ExecOutcome(ok: true, via: "noop")
+                    if let data, !c.stopped, self.framesHeld == nil, overview.matches(Displays.all()) {
+                        out.observed["detail_jpeg"] = data.base64EncodedString()
+                    }
+                    self.finish(cmd, out)
+                }
+            }
             return
         }
         // inspect posts no input, and the brain cuts its zoom from the turn's
