@@ -299,10 +299,10 @@ def system_prompt(
     return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
 
 
-def overview_hint(displays, width, height, *, zoom=False):
+def overview_tiles(displays, width, height):
     """Only numeric bounds enter the prompt. Display zero is the virtual desktop."""
     if not isinstance(displays, dict) or 0 not in displays or not 1 < len(displays) <= 65:
-        return ""
+        return []
 
     def bounds(d):
         x, y = d["origin"]
@@ -323,15 +323,22 @@ def overview_hint(displays, width, height, *, zoom=False):
             x1, y1 = int((x - left) * sx + 0.5), int((y - top) * sy + 0.5)
             x2, y2 = int((x + dx - left) * sx + 0.5), int((y + dy - top) * sy + 0.5)
             if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
-                return ""
+                return []
             tiles.append((x1, y1, x2 - 1, y2 - 1))
     except (KeyError, ValueError, TypeError, OverflowError):
+        return []
+    return sorted(tiles)
+
+
+def overview_hint(displays, width, height, *, zoom=False):
+    tiles = overview_tiles(displays, width, height)
+    if not tiles:
         return ""
-    regions = "; ".join(f"{i}: {a},{b} to {c},{d}" for i, (a, b, c, d) in enumerate(sorted(tiles), 1))
+    regions = "; ".join(f"{i}: {a},{b} to {c},{d}" for i, (a, b, c, d) in enumerate(tiles, 1))
     if zoom:
         regions += ". Full-monitor zoom commands: " + "; ".join(
             f"{i}: inspect {a} {b} {c - a + 1} {d - b + 1}"
-            for i, (a, b, c, d) in enumerate(sorted(tiles), 1)
+            for i, (a, b, c, d) in enumerate(tiles, 1)
         )
     return (
         f"Desktop overview of {len(tiles)} monitors. Use coordinates across the entire image, "
