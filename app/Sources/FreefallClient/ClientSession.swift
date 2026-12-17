@@ -24,6 +24,11 @@ public struct SessionConfig {
     /// picks this shorter one. 10 matches the old hard cap.
     public var confirmCountdown: Double = 10
     public var capture = CaptureOptions()
+    public var allDisplays = false
+    var usesOverview: Bool {
+        allDisplays && captureEnabled && captureMode == .screen && targetApp == nil &&
+            capture.targetApp == nil && ownerToken != nil && (mode == .drive || mode == .dryRun || mode == .guide)
+    }
     /// Private mode with a target app: frames, element tables, AX answers and
     /// the reported frontmost app stay limited to that app.
     public var isPrivate: Bool { captureMode.guardsFrames(targetApp: targetApp) }
@@ -117,6 +122,7 @@ public struct SessionEvents {
 /// acknowledges every line, NACKs on user input, releases held input on stop.
 public final class ClientSession {
     public let config: SessionConfig
+    let overview: OverviewLayout?
     /// Pill timeout, copied from `config` so Settings can change it on the
     /// session that is already open.
     public var confirmCountdown: Double
@@ -208,6 +214,7 @@ public final class ClientSession {
 
     public init(config: SessionConfig, overlay: OverlayController? = nil) {
         self.config = config
+        overview = config.usesOverview ? OverviewLayout(Displays.all()) : nil
         confirmCountdown = config.confirmCountdown
         speakLive = config.speakLive
         self.overlay = overlay
@@ -338,7 +345,8 @@ public final class ClientSession {
     }
 
     func opened() {
-        let displays = Displays.all().map(Displays.info)
+        var displays = (overview?.tiles.map(\.display) ?? Displays.all()).map(Displays.info)
+        if let overview { displays.insert(Displays.info(overview.area), at: 0) }
         let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend, targetApp: config.targetApp,
                                    capture: config.captureMode, confirmations: config.confirmations, capabilities: capabilities)
         var data = (try? JSONValue.from(create)) ?? [:]
@@ -409,6 +417,10 @@ public final class ClientSession {
     }
 
     func startCapture() {
+        if config.usesOverview && overview == nil {
+            events.error(ErrorEvent(code: "capture_start", message: "Unsupported display layout. Check mirroring or turn off All displays."))
+            return
+        }
         let c = newCapturer()
         c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
         c.onHold = { [weak self] why, since in
@@ -417,6 +429,9 @@ public final class ClientSession {
         c.onError = { [weak self] e in
             DispatchQueue.main.async {
                 self?.events.log(e)
+                if self?.overview != nil && self?.capturer?.stopped == true {
+                    self?.events.error(ErrorEvent(code: "capture_start", message: e))
+                }
                 if e.contains("target app exited") { self?.capturing = false }
                 if e == ScreenCapturer.needsAccessibility {
                     self?.overlay?.model.showError("Allow Accessibility to share the screen")
@@ -489,6 +504,7 @@ public final class ClientSession {
         var o = config.capture
         if o.targetApp == nil { o.targetApp = config.targetApp }
         o.mode = config.captureMode
+        o.overview = overview
         // Screen mode: the display the user is working on (the pointer's).
         if o.mode == .screen, let d = Displays.containing(Displays.pointer) { o.displayID = d.id }
         return o
@@ -635,6 +651,7 @@ public final class ClientSession {
     /// Start the always-on live session (voice + screen). Audio then goes to
     /// the live model continuously via `sendAudio`; no `endAudio` needed.
     public func startLive(provider: String? = nil) {
+        guard !config.usesOverview else { return }
         stopped = false
         tap?.resetKillSwitch()
         send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive))
@@ -1223,6 +1240,13 @@ public final class ClientSession {
         }
         let ticket = generation
         let mapping = cmd.frame_seq.flatMap { frames[$0] } ?? latest
+        if config.usesOverview {
+            guard let overview, capturer?.stopped == false, overview.matches(Displays.all()),
+                  mapping?.tiles == overview.tiles, cmd.frame_seq.map({ frames[$0] != nil }) ?? true else {
+                finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+                return
+            }
+        }
         let parsed = CommandParser.parse(cmd.line, width: mapping?.shotW, height: mapping?.shotH)
         guard let p = parsed, let command = p.command else {
             var reason = "unparsed"

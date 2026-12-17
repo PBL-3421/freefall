@@ -299,6 +299,41 @@ def system_prompt(
     return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
 
 
+def overview_hint(displays, width, height):
+    """Only numeric bounds enter the prompt. Display zero is the virtual desktop."""
+    if not isinstance(displays, dict) or 0 not in displays or not 1 < len(displays) <= 65:
+        return ""
+
+    def bounds(d):
+        x, y = d["origin"]
+        w, h = d["width_pt"], d["height_pt"]
+        if not all(type(v) in (float, int) and abs(v) <= 1_000_000 for v in (x, y, w, h)) or min(w, h) < 1:
+            raise ValueError
+        return x, y, w, h
+
+    try:
+        left, top, w, h = bounds(displays[0])
+        scale = max(width, height) / max(w, h)
+        sx, sy = (width / w, height / h) if width == height == 1000 else (scale, scale)
+        tiles = []
+        for key, display in displays.items():
+            if key == 0:
+                continue
+            x, y, dx, dy = bounds(display)
+            x1, y1 = int((x - left) * sx + 0.5), int((y - top) * sy + 0.5)
+            x2, y2 = int((x + dx - left) * sx + 0.5), int((y + dy - top) * sy + 0.5)
+            if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
+                return ""
+            tiles.append((x1, y1, x2 - 1, y2 - 1))
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return ""
+    regions = "; ".join(f"{i}: {a},{b} to {c},{d}" for i, (a, b, c, d) in enumerate(sorted(tiles), 1))
+    return (
+        f"Desktop overview of {len(tiles)} monitors. Use coordinates across the entire image, "
+        f"never relative to one monitor. Avoid gaps. Monitor bounds (top left to bottom right): {regions}"
+    )
+
+
 def build_context(
     *,
     task: str,
@@ -347,6 +382,10 @@ def build_context(
     if grid:
         screen += "; write every X Y on the 0-1000 grid"
     lines.append(screen)
+    if frame.meta.get("display") == 0 and frame.meta.get("overview"):
+        hint = overview_hint(frame.meta["overview"], 1000 if grid else frame.width, 1000 if grid else frame.height)
+        if hint:
+            lines.append(hint)
     if cursor_px is not None:
         cx, cy = cursor_px
         if grid:

@@ -330,6 +330,14 @@ app/build/freefall-client doctor           # permissions, displays, keyboard lay
 app/build/freefall-client connect --brain ws://127.0.0.1:8765 --mode background --target-app FixtureApp
 ```
 
+### All displays on macOS (experimental)
+
+Choose Local with a loopback server and automatic brain startup. Select Guide or Dry-run first, then choose Settings → Privacy → Whole screen and turn on **All displays**. Ask which windows are visible. The setting resets when the app quits. Private mode, Background and Live do not use this overview.
+
+Every visible window on every active display can appear in the overview. Hide sensitive content before enabling it. The normal secure-field checks still apply, but they cannot hide every secret in a window. The app requests concurrent screenshots and combines them at up to 2560 pixels on the long edge. Small text and controls can be hard to distinguish. Monitor numbers run from left to right, then top to bottom for stacked screens. Return to single-display capture for detail.
+
+For real input, enable Allow Drive mode under Settings → Safety and select Drive. Press Escape twice to stop. The client rejects pointer targets in gaps and checks the display arrangement before acting. Reconnect after rearranging displays. In the session display list, the first entry (ID 0) describes the combined desktop in global points. The following entries describe its physical screens.
+
 To check a multi-monitor layout locally, run `cd app && swift run freefall-client overview --out "$HOME/Documents/freefall-overview.png"` with a new output path in a private directory. This command requires Screen Recording access and captures **all visible windows on every active display**. It saves one PNG (up to 2560 pixels on the long edge) without overwriting an existing file. It sends nothing to a model and does not change the menu-bar app or Drive mode.
 
 The captures run concurrently and can show slightly different moments. The image preserves the arrangement in macOS Displays settings, with black space between screens. Overlapping layouts are unsupported. If a display disconnects or the layout changes during capture, retry once the layout is stable.

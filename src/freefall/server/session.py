@@ -578,6 +578,8 @@ class Session:
             self._validated_jpeg = (payload, w, h)
         prev = self.ring.newest()
         meta = {"client_ts": ts, "display": self.display}
+        if self.display == 0 and 0 in self.displays and 1 < len(self.displays) <= 65:
+            meta["overview"] = self.displays
         if self._frame_generation:
             meta["hold_generation"] = self._frame_generation if self.frames_held is None else -1
         self.ring.push(

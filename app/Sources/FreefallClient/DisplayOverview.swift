@@ -6,9 +6,16 @@ import ScreenCaptureKit
 /// One bounded canvas in Quartz order. Scale logical points uniformly so a
 /// Retina display doesn't crowd out its neighbors. Round shared edges once.
 struct OverviewLayout {
-    struct Tile {
-        let display: DisplayGeometry
-        let rect: CGRect
+    typealias Tile = Mapping.Tile
+    let area: DisplayGeometry
+    var mapping: Mapping {
+        var m = Mapping(shotW: width, shotH: height, display: area)
+        m.tiles = tiles
+        return m
+    }
+
+    func matches(_ displays: [DisplayGeometry]) -> Bool {
+        tiles.map(\.display).sorted { $0.id < $1.id } == displays.sorted { $0.id < $1.id }
     }
 
     let width: Int
@@ -23,6 +30,8 @@ struct OverviewLayout {
             guard d.widthPt > 0, d.heightPt > 0 else { return nil }
             bounds = bounds.union(CGRect(x: d.x, y: d.y, width: d.widthPt, height: d.heightPt))
         }
+        area = DisplayGeometry(id: 0, x: bounds.minX, y: bounds.minY,
+                               widthPt: bounds.width, heightPt: bounds.height, scale: 1)
         let scale = min(1, Double(maxEdge) / max(bounds.width, bounds.height))
         func x(_ p: Double) -> Double { ((p - bounds.minX) * scale).rounded() }
         func y(_ p: Double) -> Double { ((p - bounds.minY) * scale).rounded() }
@@ -73,6 +82,10 @@ public enum DisplayOverview {
     public static func capture() async throws -> CGImage {
         let displays = Displays.all()
         guard let layout = OverviewLayout(displays) else { throw Failure.unsupportedLayout }
+        return try await capture(layout, includeOwn: true)
+    }
+
+    static func capture(_ layout: OverviewLayout, includeOwn: Bool) async throws -> CGImage {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let images = try await withThrowingTaskGroup(of: (UInt32, CGImage).self) { group in
             for tile in layout.tiles {
@@ -81,7 +94,8 @@ public enum DisplayOverview {
                     throw Failure.layoutChanged
                 }
                 group.addTask {
-                    let filter = SCContentFilter(display: display, excludingWindows: [])
+                    let filter = ScreenCapturer.displayFilter(display, content: content, includeOwn: includeOwn,
+                                                              me: ProcessInfo.processInfo.processIdentifier)
                     let config = SCStreamConfiguration()
                     config.width = Int(tile.rect.width)
                     config.height = Int(tile.rect.height)
@@ -94,7 +108,7 @@ public enum DisplayOverview {
             for try await (id, image) in group { images[id] = image }
             return images
         }
-        guard Displays.all().sorted(by: { $0.id < $1.id }) == displays.sorted(by: { $0.id < $1.id }) else {
+        guard layout.matches(Displays.all()) else {
             throw Failure.layoutChanged
         }
         return try layout.render(images)
