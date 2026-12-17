@@ -407,7 +407,9 @@ public struct DrawEvent: Codable, Equatable, Sendable {
 public struct ConfirmReply: Codable, Equatable, Sendable {
     public var confirm_id: String
     public var approved: Bool
-    public init(confirmID: String, approved: Bool) {
+    public var resolution: String?
+    public init(confirmID: String, approved: Bool, resolution: String? = nil) {
+        self.resolution = resolution
         self.confirm_id = confirmID
         self.approved = approved
     }

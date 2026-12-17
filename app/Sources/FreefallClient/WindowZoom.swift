@@ -91,10 +91,13 @@ struct ZoomWindow {
         return reply
     }
 
-    static func validClose(_ id: UInt32, command: Command, mapping: Mapping?) -> Bool {
-        guard case let .click(x, y, .left, 1) = command, let mapping, !mapping.tiles.isEmpty,
-              let window = visible()?.first(where: { $0.id == id }), let rect = window.closeButton() else { return false }
+    static func closeFailure(_ id: UInt32, command: Command, mapping: Mapping?) -> String? {
+        guard case let .click(x, y, .left, 1) = command else { return "invalid_close_target" }
+        guard let mapping, !mapping.tiles.isEmpty else { return "no_frame_mapping" }
+        guard let windows = visible() else { return "window_list_unavailable" }
+        guard let window = windows.first(where: { $0.id == id }) else { return "window_not_visible" }
+        guard let rect = window.closeButton() else { return "close_button_unverified" }
         let p = mapping.toGlobal(Double(x), Double(y))
-        return rect.contains(CGPoint(x: p.x, y: p.y))
+        return rect.contains(CGPoint(x: p.x, y: p.y)) ? nil : "close_target_changed"
     }
 }

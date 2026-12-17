@@ -1,4 +1,5 @@
 import asyncio
+import json
 from io import BytesIO
 
 import pytest
@@ -19,7 +20,7 @@ def jpeg(color):
 
 
 async def replay(mode, *, reply='click 900 480\ndone "Closed"\n', approved=True, verified=True,
-                 fresh=True, found=True):
+                 fresh=True, found=True, click_error=None):
     s = Session(Config(provider="ollama:fixture", decider="fake", app_response_timeout_s=0.1))
     s.local = False
     s.mode, s.modes, s.consent = mode, {mode}, True
@@ -49,6 +50,8 @@ async def replay(mode, *, reply='click 900 480\ndone "Closed"\n', approved=True,
             return dict(ok=True, observed=payload((900, 600)) if fresh else {})
         if cmd["line"].startswith("click"):
             assert cmd["close_window"] == 123
+            if click_error:
+                return dict(ok=False, error=click_error)
             s.media(HEADER.pack(1, 1.5, 2) + jpeg("blue"))
         return dict(ok=True)
 
@@ -110,3 +113,38 @@ def test_not_a_window_close(task):
     reply = dict(zoom_status="found", frame=[2560, 781], zoom_id=123, app="Activity Monitor",
                  windows=[[880, 460, 300, 200]], zoom_close=[900, 480])
     assert not WindowPlan.read(reply, desktop(), task).closing
+
+
+@pytest.mark.parametrize("approved,expected", [(True, "client=acknowledged"), (False, "confirmation=not_approved"),
+                                               (None, "confirmation=no_reply")])
+def test_click_progress(capsys, approved, expected):
+    asyncio.run(replay("drive", approved=approved))
+    trace = capsys.readouterr().err
+    assert "target=validated_close" in trace and "safety=confirm" in trace and expected in trace
+    assert ("client=sending_click" in trace) == (approved is True)
+    assert "Activity Monitor" not in trace
+
+
+@pytest.mark.parametrize("error,expected", [("close_button_unverified", "close_button_unverified"),
+                                            ("stale_target: private text", "stale_target"),
+                                            ("private text", "other_error")])
+def test_click_error_categories(capsys, error, expected):
+    result, calls, _ = asyncio.run(replay("drive", click_error=error))
+    trace = capsys.readouterr().err
+    assert "client=" + expected in trace and "private text" not in trace
+    assert "verify" not in calls and result.status != "done"
+
+
+@pytest.mark.parametrize("reason", ["countdown_expired", "state_changed", "declined", "no_overlay", "private text"])
+def test_prompt_diagnostics_never_grant_approval(capsys, reason):
+    async def run():
+        s = Session(Config(provider="ollama:fixture", decider="fake"))
+        s.mode = "drive"
+        future = s.pending["test"] = asyncio.get_running_loop().create_future()
+        await s.receive(json.dumps(dict(type="confirm.reply", data=dict(
+            confirm_id="test", approved=False, resolution=reason))))
+        assert future.result() is False
+
+    asyncio.run(run())
+    trace = capsys.readouterr().err
+    assert ("prompt=" + reason in trace) == (reason != "private text")

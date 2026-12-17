@@ -318,7 +318,7 @@ public final class ClientSession {
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onLog = { [weak self] line in self?.events.log(line) }
         overlay?.model.onConfirm = { [weak self] id, ok in
-            self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
+            self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok, resolution: self?.overlay?.model.confirmationResolution))
         }
         overlay?.drawing.store.onEvent = { [weak self] e in
             guard let self, !self.stopped else { return }
@@ -1054,7 +1054,7 @@ public final class ClientSession {
         } else {
             let ok = config.autoConfirm ?? false
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")
-            send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: ok))
+            send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: ok, resolution: "no_overlay"))
         }
     }
 
@@ -1333,8 +1333,8 @@ public final class ClientSession {
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
-            if let id = cmd.close_window, !ZoomWindow.validClose(id, command: command, mapping: mapping) {
-                DispatchQueue.main.async { self.finish(cmd, ExecOutcome(ok: false, error: "close_target_changed", via: "none")) }
+            if let id = cmd.close_window, let failure = ZoomWindow.closeFailure(id, command: command, mapping: mapping) {
+                DispatchQueue.main.async { self.finish(cmd, ExecOutcome(ok: false, error: failure, via: "none")) }
                 return
             }
             guard self.generation == ticket else { return }

@@ -3,6 +3,7 @@
 import base64
 import math
 import os
+import sys
 import uuid
 from contextlib import suppress
 from io import BytesIO
@@ -21,6 +22,30 @@ from ..safety.gate import MODIFIER_KEYS, SafetyGate, Verdict, _unside
 from ..tasks.routines import Recording
 from ..types import Frame
 from . import window_zoom
+
+
+# Only fixed categories reach brain.log. Client errors and gate explanations
+# can include arbitrary screen text, app names or command arguments.
+CLICK_ERRORS = frozenset("""
+    stale_target invalid_close_target close_target_changed no_frame_mapping
+    window_list_unavailable window_not_visible close_button_unverified
+    mode_unavailable bad_command no_target_app off_target_app target_changed
+    user_input stopped permission_denied accessibility_denied post_failed
+""".split())
+
+
+def click_error(error):
+    if error == "no acknowledgement":
+        return "no_ack"
+    code = error.partition(":")[0] if isinstance(error, str) else ""
+    return code if code in CLICK_ERRORS else "other_error"
+
+
+def drive_trace(s, stage, outcome):
+    if s.mode == "drive":
+        with suppress(OSError, ValueError):
+            print(f"drive task={getattr(s, 'current', None) or '-'} cmd={getattr(s, 'cmd_id', '-')} {stage}={outcome}",
+                  file=sys.stderr, flush=True)
 
 
 def detail_frame(observed, cmd, frame):
@@ -210,6 +235,8 @@ class WireGate(SafetyGate):
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
         if cmd.args.get("_window_close"):
             what = "Close the identified window on monitor " + str(cmd.args["_monitor"]) + "?"
+        if cmd.verb == "click":
+            drive_trace(s, "confirmation", "requested")
         approved = await s.request(
             key,
             "confirm.request",
@@ -219,6 +246,9 @@ class WireGate(SafetyGate):
             summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
             countdown_s=60,
         )
+        if cmd.verb == "click":
+            drive_trace(s, "confirmation", "approved" if approved is True else
+                        "no_reply" if approved is None else "not_approved")
         await s.label("Working")
         return approved is True
 
@@ -234,6 +264,8 @@ class WireGate(SafetyGate):
             risk=v.risk,
             reason=v.reason,
         )
+        if cmd.verb == "click":
+            drive_trace(s, "safety", v.action if v.action in ("allow", "confirm", "deny") else "unknown")
         return await super().finalize(cmd, v)
 
 
@@ -366,7 +398,12 @@ class WireSink(Executor):
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())
         s.sent_cmd_id = s.cmd_id
+        if cmd.verb == "click":
+            drive_trace(s, "client", "sending_click")
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        if cmd.verb == "click":
+            drive_trace(s, "client", "acknowledged" if reply and reply.get("ok") is True else
+                        click_error((reply or {}).get("error") or "no acknowledgement"))
         if not reply or reply.get("ok") is not True:
             return ExecResult(cmd, error=(reply or {}).get("error") or "no acknowledgement")
         if cmd.verb in MUTATING:
@@ -503,6 +540,7 @@ class SessionBrain(Brain):
             "Use the full overview coordinates for actions and marks."
         )
         if target and target.closing:
+            drive_trace(s, "native_close", "unavailable" if target.close is None else "located")
             if target.close is None:
                 self.window_actions_blocked = True
                 self.hints.append("Close button unavailable or obscured. Ask the user to uncover it. Do not guess.")
@@ -601,6 +639,7 @@ class SessionBrain(Brain):
             if self.window_actions_blocked or (closing and not target_window.accepts(cmd)):
                 if assessment is not None:
                     assessment.cancel()
+                drive_trace(self.executor.s, "target", "blocked" if self.window_actions_blocked else "command_mismatch")
                 self.killswitch.trigger("Window or close control could not be confirmed. No further input sent.")
                 return
             if closing:
@@ -627,6 +666,8 @@ class SessionBrain(Brain):
             self.executor.held.keys = list(s.state.get("held", []))
         s.serial += 1
         s.cmd_id = f"c_{s.serial:012d}"
+        if cmd.verb == "click":
+            drive_trace(s, "target", "validated_close" if cmd.args.get("_window_close") else "ordinary_click")
         # Where the line will act, so the overlay can fly there while the gate
         # decides (feedback only: nothing is posted before the gate allows it,
         # and a denied or stopped line never reaches the client).
@@ -645,6 +686,16 @@ class SessionBrain(Brain):
                 # takes the overlay back instead of leaving it on that target.
                 with suppress(Exception):
                     await s.emit("computer.safety.finished", cmd_id=cmd_id, withdrawn=True)
+        if cmd.verb == "click":
+            if timing.extra.get("error"):
+                outcome = click_error(timing.extra["error"])
+            elif timing.extra.get("verdict") == "deny":
+                outcome = "denied"
+            elif timing.extra.get("repeat_skipped") or timing.extra.get("skipped"):
+                outcome = "skipped"
+            else:
+                outcome = "completed" if s.sent_cmd_id == cmd_id else "not_sent"
+            drive_trace(s, "click", outcome)
         timing.extra["cmd_id"] = s.cmd_id
         await self.report(timing)
         if timing.extra.get("repeat_skipped") or timing.extra.get("skipped"):

@@ -40,7 +40,7 @@ from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
 from ..types import Frame
-from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
+from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, drive_trace, scripted
 from . import routines
 
 HEADER = struct.Struct(">BdI")
@@ -838,6 +838,10 @@ class Session:
                         self.resolve(current, r)
             case "confirm.reply":
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
+                    if d["confirm_id"] in self.pending and d.get("resolution") in (
+                        "approved", "declined", "countdown_expired", "state_changed", "no_overlay"
+                    ):
+                        drive_trace(self, "prompt", d["resolution"])
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
                 await self.stop()
