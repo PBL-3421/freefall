@@ -66,6 +66,7 @@ usage: freefall-client <command> [options]
   elements      print the element table the client sends; act on it by id
   overlay-demo  show the overlay states (companion, bubble, pill, ink)
   draw-shots    render every drawing over FixtureApp offscreen (PNG files)
+  overview      --out PATH.png  save all displays locally in one image
   doctor       check permissions and displays
   update       check, download, install or roll back an update
 """
@@ -119,6 +120,25 @@ case "elements":
     let mode = args.mode()
     if mode == .drive { fail("elements refuses drive mode") }
     Probe.elements(app: app, lines: args.positional, mode: mode)
+case "overview":
+    guard let path = args.options["out"], path.lowercased().hasSuffix(".png"),
+          args.options.count == 1, args.flags.isEmpty, args.positional.isEmpty else {
+        fail("overview --out PATH.png captures every display, including all visible windows")
+    }
+    Task {
+        do {
+            let image = try await DisplayOverview.capture()
+            guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                fail("could not encode overview")
+            }
+            try data.write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
+            print("Saved \(image.width) x \(image.height) overview")
+            exit(0)
+        } catch {
+            fail("overview failed: \(error)")
+        }
+    }
+    dispatchMain()
 case "doctor":
     Doctor.run()
 case "connect":

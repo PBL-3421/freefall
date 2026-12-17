@@ -330,6 +330,10 @@ app/build/freefall-client doctor           # permissions, displays, keyboard lay
 app/build/freefall-client connect --brain ws://127.0.0.1:8765 --mode background --target-app FixtureApp
 ```
 
+To check a multi-monitor layout locally, run `cd app && swift run freefall-client overview --out "$HOME/Documents/freefall-overview.png"` with a new output path in a private directory. This command requires Screen Recording access and captures **all visible windows on every active display**. It saves one PNG (up to 2560 pixels on the long edge) without overwriting an existing file. It sends nothing to a model and does not change the menu-bar app or Drive mode.
+
+The captures run concurrently and can show slightly different moments. The image preserves the arrangement in macOS Displays settings, with black space between screens. Overlapping layouts are unsupported. If a display disconnects or the layout changes during capture, retry once the layout is stable.
+
 Swift tests run offline (no capture, no microphone, no posted input; one test starts the brain from `.venv` on a free local port when it exists):
 
 ```bash
