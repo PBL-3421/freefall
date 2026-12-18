@@ -301,6 +301,8 @@ final class AppState: ObservableObject {
 
     /// The running session keeps its engine; swap it for the new settings.
     func speechChanged() {
+        testVoice?.stop()
+        testVoiceNote = nil
         session?.speakLive = liveVoice
         session?.setSpeech(speechSettings, key: { KeychainStore.read(account: "OPENAI_API_KEY") })
     }
@@ -309,6 +311,7 @@ final class AppState: ObservableObject {
     /// the picked voice. No microphone, no brain. The cloud voice sends only
     /// this line to OpenAI, and only with its key saved; otherwise it plays on this Mac.
     static let testReplyText = "Hi, I'm Freefall. Hold the talk keys and tell me what to do."
+    @Published var testVoiceNote: String?
     var testVoice: SpeechEngine?
 
     func playTestReply(_ text: String = AppState.testReplyText) {
@@ -316,6 +319,8 @@ final class AppState: ObservableObject {
         var s = speechSettings
         s.enabled = true
         testVoice = Speech.make(s, openAIKey: { KeychainStore.read(account: "OPENAI_API_KEY") })
+        testVoiceNote = nil
+        (testVoice as? VoiceboxSpeech)?.onError = { [weak self] in self?.testVoiceNote = $0 }
         testVoice?.speak(text)
     }
 

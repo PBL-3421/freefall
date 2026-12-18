@@ -258,6 +258,9 @@ public final class ClientSession {
     public func setSpeech(_ settings: SpeechSettings?, key: () -> String?) {
         speaker?.stop()
         speaker = settings.flatMap { Speech.make($0, openAIKey: key) }
+        if let voicebox = speaker as? VoiceboxSpeech {
+            voicebox.onError = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
+        }
         if let cloud = speaker as? OpenAISpeech {
             cloud.onError = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
         }
