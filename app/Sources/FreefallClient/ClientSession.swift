@@ -210,6 +210,13 @@ public final class ClientSession {
 
     /// Speaks `say` lines; nil = silent. Replaceable (tests use a fake).
     public var speaker: SpeechEngine?
+    var taskSpeech = TaskSpeech()
+
+    func announce(_ line: String?, kind: String) {
+        guard let line, let speaker, live == nil, !stopped else { return }
+        events.log("Speech queued: \(kind) via \(speaker.name)")
+        speaker.speak(line)
+    }
 
     /// For a drawing at a point: the window under it (the drawing follows it)
     /// and the password fields of the app to check (frames only). Tests
@@ -331,6 +338,7 @@ public final class ClientSession {
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onLog = { [weak self] line in self?.events.log(line) }
         overlay?.model.onConfirm = { [weak self] id, ok in
+            if self?.taskSpeech.resolvePermission(id) == true { self?.stopSpeaking() }
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok, resolution: self?.overlay?.model.confirmationResolution))
         }
         overlay?.drawing.store.onEvent = { [weak self] e in
@@ -996,6 +1004,7 @@ public final class ClientSession {
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                announce(taskSpeech.update(t, mode: config.mode), kind: "outcome")
                 events.task(t)
             }
         case EventType.axQuery:
@@ -1033,6 +1042,7 @@ public final class ClientSession {
                 if e.code == "insert" || e.code == "bad_event" { insertPending = false }  // that Insert will not come down
                 // A plain line that fits; the app puts the whole reason in the answer card.
                 overlay?.model.showError(CompanionNotice.error(code: e.code, message: e.message).short)
+                announce(taskSpeech.failure(e), kind: "failure")
                 events.error(e)
             }
         default:
@@ -1069,6 +1079,10 @@ public final class ClientSession {
 
     func confirm(_ r: ConfirmRequest) {
         if let o = overlay {
+            if let prompt = taskSpeech.permission(r), live == nil, !stopped {
+                stopSpeaking()
+                announce(prompt, kind: "permission")
+            }
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
                                    countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
         } else {
@@ -1093,7 +1107,7 @@ public final class ClientSession {
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
     func say(_ text: String) {
         overlay?.model.say(text)
-        if live == nil, !stopped { speaker?.speak(text) }
+        announce(taskSpeech.reply(text), kind: "reply")
         events.say(text)
     }
 
@@ -1437,6 +1451,10 @@ public final class ClientSession {
         if let note = out.localNote {
             events.log("cmd \(cmd.cmd_id): \(note)")
             if let o = overlay { o.model.showError(o.visibleToCapture ? "Blocked by another app" : note) }
+        }
+        if out.ok, let command = CommandParser.parse(cmd.line)?.command {
+            let mode = cmd.mode.flatMap(InputMode.init(rawValue:)) ?? config.mode
+            announce(taskSpeech.command(command, mode: mode), kind: "answer")
         }
         events.commandDone(cmd, out)
         if !queue.isEmpty {
