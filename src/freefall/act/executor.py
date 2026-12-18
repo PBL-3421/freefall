@@ -39,6 +39,7 @@ class ExecResult:
     injected: bool = False
     error: str | None = None
     opened_app: str | None = None
+    detail: Frame | None = field(default=None, repr=False)
 
 
 class Executor:
