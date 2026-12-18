@@ -44,9 +44,22 @@ struct TaskSpeech {
         return unique(notice.full.count <= 320 ? notice.full : notice.short)
     }
 
-    mutating func permission(_ request: ConfirmRequest) -> String? {
+    // Use only the OS-provided owner of the bound window, never a window title.
+    static func closeApp(_ request: ConfirmRequest, owner: String?) -> String? {
+        guard request.summary.range(of: #"\AClose the identified window on monitor [1-9][0-9]*\?\z"#,
+                                    options: .regularExpression) != nil,
+              let owner, (1...48).contains(owner.count),
+              owner.range(of: #"\A[\p{L}\p{N}][\p{L}\p{N} ._&'-]*\z"#,
+                          options: .regularExpression) != nil else { return nil }
+        return owner
+    }
+
+    mutating func permission(_ request: ConfirmRequest, closeOwner: String? = nil) -> String? {
         guard prompt != request.confirm_id else { return nil }
         prompt = request.confirm_id
+        if let app = Self.closeApp(request, owner: closeOwner) {
+            return "Shall I close the \(app) window? Please approve or decline on screen."
+        }
         return "Please review the action on screen and approve or decline it."
     }
 

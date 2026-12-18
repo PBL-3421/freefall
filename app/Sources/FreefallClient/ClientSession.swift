@@ -1085,11 +1085,16 @@ public final class ClientSession {
 
     func confirm(_ r: ConfirmRequest) {
         if let o = overlay {
-            if let prompt = taskSpeech.permission(r), live == nil, !stopped {
+            let owner = config.k2Personality ? closeBinding?.original.name : nil
+            let localVoice = speaker is VoiceboxSpeech || speaker is SystemSpeech
+            if let prompt = taskSpeech.permission(r, closeOwner: localVoice ? owner : nil), live == nil, !stopped {
                 stopSpeaking()
                 announce(prompt, kind: "permission")
             }
-            o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
+            let summary = TaskSpeech.closeApp(r, owner: owner).map {
+                r.summary.replacingOccurrences(of: "identified window", with: "\($0) window")
+            } ?? r.summary
+            o.model.requestConfirm(id: r.confirm_id, summary: summary,
                                    countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
         } else {
             let ok = config.autoConfirm ?? false

@@ -78,6 +78,20 @@ struct TaskSpeechTests {
         #expect(speech.update(task("done", "Old message", id: "0"), mode: .drive) == nil)
     }
 
+    @Test func namedCloseClarification() {
+        let request = ConfirmRequest(confirmID: "c", cmdID: nil,
+                                     summary: "Close the identified window on monitor 7?", countdown: 10)
+        var speech = TaskSpeech()
+        let line = speech.permission(request, closeOwner: "Activity Monitor")
+        #expect(line == "Shall I close the Activity Monitor window? Please approve or decline on screen.")
+        #expect(speech.permission(request, closeOwner: "Activity Monitor") == nil)
+        #expect(TaskSpeech.closeApp(request, owner: "Bad\nTitle") == nil)
+        #expect(TaskSpeech.closeApp(request, owner: nil) == nil)
+        let other = ConfirmRequest(confirmID: "d", cmdID: nil, summary: "Private command", countdown: 10)
+        let generic = speech.permission(other, closeOwner: "Activity Monitor")
+        #expect(generic == "Please review the action on screen and approve or decline it.")
+    }
+
     @Test func onePermissionPromptPerRequest() {
         var speech = TaskSpeech()
         let request = ConfirmRequest(confirmID: "c", cmdID: nil, summary: "Sensitive command", countdown: 10)

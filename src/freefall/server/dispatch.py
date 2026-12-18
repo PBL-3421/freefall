@@ -563,6 +563,7 @@ class SessionBrain(Brain):
 
     window_plan = None
     direct_user_request = None
+    spoken_close_request = None
     window_checked = False
     zoom_report = ""
     window_actions_blocked = False
@@ -590,7 +591,8 @@ class SessionBrain(Brain):
         reply = await window_zoom.query(s, zoom_request=task[:2000])
         if self._stopping():
             return
-        target = window_zoom.WindowPlan.read(reply, frame, task)
+        spoken = task == self.spoken_close_request == self.direct_user_request
+        target = window_zoom.WindowPlan.read(reply, frame, task, spoken=spoken)
         if protected and (not target or not target.closing):
             self.block_close("unmatched", "Could not match one window to the requested app. Check the app name and visibility.")
             return

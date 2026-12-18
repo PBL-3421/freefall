@@ -23,10 +23,16 @@ def needs_window_binding(task):
                for m in _CLOSE.finditer(task))
 
 
-def explicit_close(task, name):
+def explicit_close(task, name, *, spoken=False):
     """Only a complete, single user instruction naming the matched app."""
     if not isinstance(name, str) or not name or not close_requested(task):
         return False
+    # A stray initial "I" in a fresh transcript. Require the entire named
+    # window command and leave questions and longer statements for review.
+    if spoken and re.fullmatch(
+        rf"i\s+close\s+(?:the\s+)?{re.escape(name)}\s+window[.!]?", task.strip(), re.I
+    ):
+        return True
     app = r"(?:the\s+)?" + re.escape(name) + r"(?:\s+window)?"
     return bool(re.fullmatch(
         r"(?:yes[,.]?\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please[ ,]+)?"
@@ -80,7 +86,7 @@ class WindowPlan:
         return "inspect " + " ".join(map(str, self.region))
 
     @classmethod
-    def read(cls, reply, frame, task):
+    def read(cls, reply, frame, task, *, spoken=False):
         if reply.get("zoom_status") != "found" or reply.get("frame") != [frame.width, frame.height]:
             return None
         wid, windows = reply.get("zoom_id"), reply.get("windows")
@@ -105,7 +111,7 @@ class WindowPlan:
                     re.search(r"\bclose\s+(?:the\s+)?(?:window (?:of|for) )?" + re.escape(name)
                               + r"(?:\s+window)?(?:[.?!,]|$|\s+(?:please|on|and)\b)", task, re.I)
                 )
-                direct = explicit_close(task, name)
+                direct = explicit_close(task, name, spoken=spoken)
                 return cls(wid, tuple(rect), i, close, closing or direct, task if direct else None)
         return None
 

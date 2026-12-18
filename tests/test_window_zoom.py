@@ -21,7 +21,7 @@ def jpeg(color):
 
 async def replay(mode, *, reply='click 900 480\ndone "Closed"\n', approved=True, verified=True,
                  fresh=True, found=True, click_error=None, opt_in=False, owner=True, direct=True,
-                 overview=True, app_name="Activity Monitor", button=True,
+                 overview=True, spoken=False, app_name="Activity Monitor", button=True,
                  task="Describe all seven screens and then close the Activity Monitor.", decider="fake"):
     s = Session(Config(provider="ollama:fixture", decider=decider, app_response_timeout_s=0.1))
     s.local = False
@@ -68,6 +68,8 @@ async def replay(mode, *, reply='click 900 480\ndone "Closed"\n', approved=True,
     b.cfg.replan_check = False
     if direct:
         b.direct_user_request = task
+        if spoken:
+            b.spoken_close_request = task
     result = await b.run(task)
     return result, calls, model.calls
 
@@ -245,3 +247,27 @@ def test_verification_evidence(monkeypatch, statuses, expected):
     monkeypatch.setattr(window_zoom.asyncio, "sleep", no_wait)
     assert asyncio.run(plan.check_closed(None, lambda: False)) is expected
     assert plan.verified is expected
+
+
+def test_spoken_stray_i_verified_close():
+    result, calls, _ = asyncio.run(replay(
+        "drive", task="I close the activity monitor window.", spoken=True, opt_in=True, decider="local"
+    ))
+    assert calls == ["lookup", "inspect 880 460 300 200", "click 900 480", "verify", 'done "Closed"']
+    assert result.status == "done"
+
+
+@pytest.mark.parametrize("options", [
+    dict(spoken=False), dict(direct=False), dict(owner=False), dict(opt_in=False),
+    dict(task="I close the Activity Monitor window?"),
+    dict(task="I close the Activity Monitor window every day."),
+    dict(task="Should I close the Activity Monitor window?"),
+    dict(task="I close Activity Monitor."),
+    dict(task="Do not close the Activity Monitor window."),
+    dict(found=False), dict(button=False),
+])
+def test_spoken_close_still_requires_clear_authorized_request(options):
+    args = dict(spoken=True, opt_in=True, task="I close the activity monitor window.", approved=False)
+    args.update(options)
+    _, calls, _ = asyncio.run(replay("drive", **args))
+    assert "click 900 480" not in calls and "verify" not in calls
