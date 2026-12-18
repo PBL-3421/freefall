@@ -126,7 +126,14 @@ struct SettingsView: View {
             Toggle(isOn: $state.confirmRisky) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Ask before sending, deleting, paying or entering a password")
-                    Text("Off: Freefall asks only before quitting an app or closing a window or tab.").font(T.callout).foregroundStyle(P.ink2)
+                    Text("When off, Freefall still asks before quitting an app or closing a tab. Window closures follow the setting below.").font(T.callout).foregroundStyle(P.ink2)
+                }
+            }
+            Toggle(isOn: $state.allowExplicitWindowClose) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Allow explicitly requested window closures")
+                    Text("In Drive, skip the extra prompt when you ask to close one named app window and Freefall verifies its close button. Requires All displays and Adaptive zoom. Any save prompt stays open.")
+                        .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             Stepper(value: $state.countdown, in: 1...10) {

@@ -253,8 +253,15 @@ class WireGate(SafetyGate):
         return approved is True
 
     async def finalize(self, cmd, v):
+        # Waive only our extra window prompt. Never downgrade a separate
+        # confirmation or denial from the normal safety assessment.
         if cmd.args.get("_window_close") and v.action == "allow":
-            v = Verdict("confirm", "close the identified window")
+            if (cmd.args.get("_explicit_close") and self.s.owner and self.s.consent
+                    and self.s.mode == "drive" and "overview.explicit_close" in self.s.capabilities
+                    and not self.held_keys() and not self.mouse_held()):
+                drive_trace(self.s, "confirmation", "explicit_request")
+            else:
+                v = Verdict("confirm", "close the identified window")
         v = self.ordered_verdict(cmd, v)
         s = self.s
         await s.emit(
@@ -496,6 +503,7 @@ class SessionBrain(Brain):
             self.executor.releasing = lambda: self._releasing
 
     window_plan = None
+    direct_user_request = None
     window_checked = False
     zoom_report = ""
     window_actions_blocked = False
@@ -645,6 +653,11 @@ class SessionBrain(Brain):
             if closing:
                 cmd.args["_window_close"] = target_window.window
                 cmd.args["_monitor"] = target_window.monitor
+                # A changed or incomplete utterance cannot grant the exception.
+                request = target_window.explicit_request
+                if (request and request == self.task == self.direct_user_request and not self.task_from_partial
+                        and (not self.transcript or self.transcript == [request])):
+                    cmd.args["_explicit_close"] = True
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
             # one comes back through this method (cmd id, gate, client ack).

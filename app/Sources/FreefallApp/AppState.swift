@@ -177,6 +177,12 @@ final class AppState: ObservableObject {
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Freefall asks only before quitting an app or closing a window
     /// or tab. Sent to the brain in session.create.
+    @Published var allowExplicitWindowClose: Bool {
+        didSet {
+            defaults.set(allowExplicitWindowClose, forKey: "allowExplicitWindowClose")
+            captureChanged(oldValue != allowExplicitWindowClose)
+        }
+    }
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
     @Published var countdown: Int {
         didSet {
@@ -508,6 +514,7 @@ final class AppState: ObservableObject {
             d.set(true, forKey: "providerPickedForMe")
         }
         driveConsent = d.bool(forKey: "driveConsent")
+        allowExplicitWindowClose = d.bool(forKey: "allowExplicitWindowClose")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
@@ -934,6 +941,7 @@ final class AppState: ObservableObject {
         cfg.adaptiveZoom = cfg.allDisplays && adaptiveZoom
         cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
         cfg.confirmations = confirmRisky
+        cfg.allowExplicitWindowClose = allowExplicitWindowClose
         cfg.confirmCountdown = Double(countdown)
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance

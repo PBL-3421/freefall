@@ -26,6 +26,10 @@ public struct SessionConfig {
     public var capture = CaptureOptions()
     public var allDisplays = false
     public var adaptiveZoom = false
+    public var allowExplicitWindowClose = false
+    var permitsExplicitClose: Bool {
+        usesOverview && adaptiveZoom && allowExplicitWindowClose && driveConsent && mode == .drive
+    }
     var usesOverview: Bool {
         allDisplays && captureEnabled && captureMode == .screen && targetApp == nil &&
             capture.targetApp == nil && ownerToken != nil && (mode == .drive || mode == .dryRun || mode == .guide)
@@ -270,7 +274,10 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
-        if overview != nil && config.adaptiveZoom { c += ["overview.detail", "overview.window"] }
+        if overview != nil && config.adaptiveZoom {
+            c += ["overview.detail", "overview.window"]
+            if config.permitsExplicitClose { c.append("overview.explicit_close") }
+        }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }

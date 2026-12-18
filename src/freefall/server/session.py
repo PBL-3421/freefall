@@ -1134,6 +1134,10 @@ class Session:
         except Exception:
             self.mode = previous
             raise
+        # Only a new typed or spoken instruction. History, queued tasks,
+        # routines and external callers cannot authorize an unattended close.
+        if user and key is None and routine is None:
+            b.direct_user_request = text
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)

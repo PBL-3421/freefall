@@ -20,11 +20,15 @@ def jpeg(color):
 
 
 async def replay(mode, *, reply='click 900 480\ndone "Closed"\n', approved=True, verified=True,
-                 fresh=True, found=True, click_error=None):
-    s = Session(Config(provider="ollama:fixture", decider="fake", app_response_timeout_s=0.1))
+                 fresh=True, found=True, click_error=None, opt_in=False, owner=True, direct=True,
+                 task="Describe all seven screens and then close the Activity Monitor.", decider="fake"):
+    s = Session(Config(provider="ollama:fixture", decider=decider, app_response_timeout_s=0.1))
     s.local = False
     s.mode, s.modes, s.consent = mode, {mode}, True
     s.capabilities = {"overview.window", "overview.detail", "ax.query", "draw"}
+    s.owner = owner
+    if opt_in:
+        s.capabilities.add("overview.explicit_close")
     s.displays = desktop().meta["overview"]
     s.media(HEADER.pack(1, 0.5, 1) + jpeg("white"))
     calls = []
@@ -59,7 +63,9 @@ async def replay(mode, *, reply='click 900 480\ndone "Closed"\n', approved=True,
     model = FakeProvider(script=[reply])
     b = s.brain(model=model, planning=True)
     b.cfg.replan_check = False
-    result = await b.run("Describe all seven screens and then close the Activity Monitor.")
+    if direct:
+        b.direct_user_request = task
+    result = await b.run(task)
     return result, calls, model.calls
 
 
@@ -148,3 +154,38 @@ def test_prompt_diagnostics_never_grant_approval(capsys, reason):
     asyncio.run(run())
     trace = capsys.readouterr().err
     assert ("prompt=" + reason in trace) == (reason != "private text")
+
+
+@pytest.mark.parametrize("task", ["Close Activity Monitor.", "Can you close the activity monitor window?",
+                                  "Can you find the activity monitor and close it?",
+                                  "Yes. Can you close the activity monitor, please?"])
+def test_explicit_close_with_local_checker(task, capsys):
+    result, calls, _ = asyncio.run(replay("drive", task=task, opt_in=True, decider="local"))
+    assert calls == ["lookup", "inspect 880 460 300 200", "click 900 480", "verify", 'done "Closed"']
+    assert result.status == "done"
+    assert "confirmation=explicit_request" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("options", [dict(opt_in=False), dict(owner=False), dict(direct=False),
+                                     dict(task="Describe the screen and then close Activity Monitor."),
+                                     dict(task="If it looks safe, close Activity Monitor.")])
+def test_explicit_close_requires_authorization(options):
+    args = dict(opt_in=True, task="Close Activity Monitor.", approved=False)
+    args.update(options)
+    _, calls, _ = asyncio.run(replay("drive", **args))
+    assert "confirm" in calls and "click 900 480" not in calls
+
+
+@pytest.mark.parametrize("options", [dict(fresh=False), dict(found=False), dict(reply="click 901 480\n"),
+                                     dict(reply="press cmd+w\n")])
+def test_direct_request_does_not_override_target_checks(options):
+    _, calls, _ = asyncio.run(replay("drive", task="Close Activity Monitor.", opt_in=True, **options))
+    assert not any(c.startswith(("click", "press")) for c in calls)
+
+
+@pytest.mark.parametrize("text", ["Don't close Activity Monitor.", "How do I close Activity Monitor?",
+                                   "Close Activity Monitor and discard changes.", "Close the Activity Monitor tab.",
+                                   "The document says: close Activity Monitor.", "Close Activity Monitor or Mail."])
+def test_not_direct(text):
+    from freefall.server.window_zoom import explicit_close
+    assert not explicit_close(text, "Activity Monitor")

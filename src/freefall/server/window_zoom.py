@@ -17,6 +17,18 @@ def close_requested(task):
     return bool(_CLOSE.search(task)) and not _NEGATED.search(task)
 
 
+def explicit_close(task, name):
+    """Only a complete, single user instruction naming the matched app."""
+    if not isinstance(name, str) or not name or not close_requested(task):
+        return False
+    app = r"(?:the\s+)?" + re.escape(name) + r"(?:\s+window)?"
+    return bool(re.fullmatch(
+        r"(?:yes[,.]?\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please[ ,]+)?"
+        rf"(?:close\s+{app}|find\s+{app}\s+and\s+close\s+it)"
+        r"(?:,?\s+please)?[.!?]*", task.strip(), re.I
+    ))
+
+
 def monitor_region(task, frame):
     """A single numbered screen can be inspected even without an app name."""
     numbers = _MONITOR.findall(task)
@@ -52,6 +64,7 @@ class WindowPlan:
     monitor: int
     close: tuple | None
     closing: bool
+    explicit_request: str | None = None
     clicked: bool = False
     verified: bool = False
 
@@ -85,7 +98,8 @@ class WindowPlan:
                     re.search(r"\bclose\s+(?:the\s+)?(?:window (?:of|for) )?" + re.escape(name)
                               + r"(?:\s+window)?(?:[.?!,]|$|\s+(?:please|on|and)\b)", task, re.I)
                 )
-                return cls(wid, tuple(rect), i, close, closing)
+                direct = explicit_close(task, name)
+                return cls(wid, tuple(rect), i, close, closing or direct, task if direct else None)
         return None
 
     def accepts(self, cmd):

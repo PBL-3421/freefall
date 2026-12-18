@@ -16,6 +16,26 @@ import Testing
         #expect(ZoomWindow.matches(request, in: [activity, activity]).count == 2)
     }
 
+    @Test func explicitCloseRequiresOptInAndOwnedDriveOverview() {
+        var cfg = SessionConfig()
+        cfg.ownerToken = "fixture"
+        cfg.mode = .drive
+        cfg.driveConsent = true
+        cfg.allDisplays = true
+        cfg.adaptiveZoom = true
+        #expect(!cfg.permitsExplicitClose)
+        cfg.allowExplicitWindowClose = true
+        #expect(cfg.permitsExplicitClose)
+        cfg.mode = .guide
+        #expect(!cfg.permitsExplicitClose)
+        cfg.mode = .drive
+        cfg.adaptiveZoom = false
+        #expect(!cfg.permitsExplicitClose)
+        cfg.adaptiveZoom = true
+        cfg.ownerToken = nil
+        #expect(!cfg.permitsExplicitClose)
+    }
+
     @Test func cropsToWindowOnLowerMonitor() throws {
         let screens = [
             DisplayGeometry(id: 1, x: -1920, y: -240, widthPt: 1920, heightPt: 1080, scale: 1),
