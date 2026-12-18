@@ -28,7 +28,7 @@ from . import window_zoom
 # can include arbitrary screen text, app names or command arguments.
 CLICK_ERRORS = frozenset("""
     stale_target invalid_close_target close_target_changed no_frame_mapping
-    window_list_unavailable window_not_visible close_button_unverified
+    window_list_unavailable window_not_visible close_button_unverified close_press_failed
     mode_unavailable bad_command no_target_app off_target_app target_changed
     user_input stopped permission_denied accessibility_denied post_failed
 """.split())
@@ -132,7 +132,7 @@ def crop_png(frame, a):
 READS_ITS_FRAME = frozenset({"inspect"})
 
 
-def stale(cmd, frame, latest, now):
+def stale(cmd, frame, latest, now, *, native_close=False):
     if cmd.verb in ELEMENT_REF_VERBS:
         return False  # the client re-reads the element itself before acting
     if cmd.verb in READS_ITS_FRAME:
@@ -146,6 +146,10 @@ def stale(cmd, frame, latest, now):
         latest.meta.get("display"),
     ):
         return True
+    # A bound AX press uses the current control, never the old pixels.
+    # Keep the geometry guard and the separate frame-hold checks.
+    if native_close and cmd.verb == "click" and cmd.args.get("_window_close"):
+        return frame.meta.get("overview") != latest.meta.get("overview")
     if frame.jpeg == latest.jpeg:
         return False
     x, y = point["x"], point["y"]
@@ -362,7 +366,11 @@ class WireSink(Executor):
                 s.last_scroll = (s.clock.now(), cmd.args["dx"], cmd.args["dy"])
             return res
         s.validate_mode(s.mode)
-        if stale(cmd, frame, s.ring.newest(), s.clock.now()):
+        native_close = bool(
+            cmd.verb == "click" and cmd.args.get("_window_close") and s.mode == "drive"
+            and s.owner and s.consent and "overview.native_close" in s.capabilities
+        )
+        if stale(cmd, frame, s.ring.newest(), s.clock.now(), native_close=native_close):
             return ExecResult(cmd, error="stale_target")
         if cmd.verb == "inspect":
             await s.emit("ink.draw", shape="rect", params=cmd.args, color="#4285ff", ttl_ms=1200)
@@ -406,13 +414,17 @@ class WireSink(Executor):
             return ExecResult(cmd, error=s.held_message())
         s.sent_cmd_id = s.cmd_id
         if cmd.verb == "click":
-            drive_trace(s, "client", "sending_click")
+            drive_trace(s, "client", "revalidating_native_close" if native_close else "sending_click")
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if cmd.verb == "click":
             drive_trace(s, "client", "acknowledged" if reply and reply.get("ok") is True else
                         click_error((reply or {}).get("error") or "no acknowledgement"))
         if not reply or reply.get("ok") is not True:
             return ExecResult(cmd, error=(reply or {}).get("error") or "no acknowledgement")
+        if native_close:
+            obs = reply.get("observed")
+            pressed = isinstance(obs, dict) and obs.get("via") == "ax-press"
+            drive_trace(s, "native_close", "pressed" if pressed else "unconfirmed_method")
         if cmd.verb in MUTATING:
             acked = s.clock.now()
             s.acted.append((acked, cmd.verb, cmd.raw))

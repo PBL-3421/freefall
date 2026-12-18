@@ -49,4 +49,30 @@ import Testing
         #expect(region.display.id == 2)
         #expect(region.width == 924 && region.height == 624)
     }
+
+    @Test func nativeCloseUsesCurrentGeometryAndPressOnlyOnce() {
+        let moved = ZoomWindow(id: 42, pid: 7, name: activity.name, bounds: activity.bounds.offsetBy(dx: 900, dy: -800))
+        var presses = 0
+        let result = activity.revalidate(in: [moved], resolve: { live in
+            #expect(live.bounds == moved.bounds)
+            return { presses += 1; return true }
+        }, active: { true })
+        #expect(result.ok && result.via == "ax-press" && presses == 1)
+    }
+
+    @Test func neverPressesChangedAmbiguousObscuredOrStoppedTargets() {
+        let other = ZoomWindow(id: 99, pid: 7, name: activity.name, bounds: activity.bounds)
+        let reused = ZoomWindow(id: 42, pid: 8, name: activity.name, bounds: activity.bounds)
+        var count = 0
+        for list in [[], [other], [activity, other], [reused]] {
+            let out = activity.revalidate(in: list, resolve: { _ in { count += 1; return true } }, active: { true })
+            #expect(out.error == "close_target_changed")
+        }
+        let obscured = activity.revalidate(in: [activity], resolve: { _ in nil }, active: { true })
+        #expect(obscured.error == "close_button_unverified")
+        let stopped = activity.revalidate(in: [activity], resolve: { _ in { count += 1; return true } }, active: { false })
+        #expect(stopped.error == "stopped" && count == 0)
+        let failed = activity.revalidate(in: [activity], resolve: { _ in { count += 1; return false } }, active: { true })
+        #expect(failed.error == "close_press_failed" && count == 1)
+    }
 }

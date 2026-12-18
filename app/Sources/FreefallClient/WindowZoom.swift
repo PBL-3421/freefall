@@ -39,7 +39,7 @@ struct ZoomWindow {
 
     /// Use the center of the native control only if the system hit test
     /// identifies that exact button. An occluding window must not receive input.
-    func closeButton() -> CGRect? {
+    func closeButton() -> (window: AXNode, button: AXNode, rect: CGRect)? {
         let app = AXNode.application(pid: pid)
         AXUIElementSetMessagingTimeout(app.element, 0.3)
         for window in app.windows {
@@ -49,7 +49,7 @@ struct ZoomWindow {
                   let rect = button.frame, bounds.contains(rect),
                   let hit = AXNode.systemWide.element(at: CGPoint(x: rect.midX, y: rect.midY)),
                   hit.pid == pid, CFEqual(hit.element, button.element) else { continue }
-            return rect
+            return (window, button, rect)
         }
         return nil
     }
@@ -65,7 +65,7 @@ struct ZoomWindow {
         return [Int(rect.minX), Int(rect.minY), Int(rect.width), Int(rect.height)]
     }
 
-    static func query(_ q: AXQuery, layout: OverviewLayout) -> AXResult {
+    static func query(_ q: AXQuery, layout: OverviewLayout, binding: inout CloseBinding?) -> AXResult {
         var reply = AXResult(queryID: q.query_id, app: nil, elements: [], frame: [layout.width, layout.height])
         reply.zoom_status = "unavailable"
         guard layout.matches(Displays.all()) else { return reply }
@@ -85,19 +85,50 @@ struct ZoomWindow {
         reply.zoom_id = window.id
         reply.app = window.name
         reply.windows = [rect]
-        if let button = window.closeButton(), let p = layout.mapping.toShot(button.midX, button.midY) {
+        if let control = window.closeButton(), let p = layout.mapping.toShot(control.rect.midX, control.rect.midY) {
+            binding = CloseBinding(original: window, element: control.window, x: p.x, y: p.y)
             reply.zoom_close = [p.x, p.y]
         }
         return reply
     }
 
-    static func closeFailure(_ id: UInt32, command: Command, mapping: Mapping?) -> String? {
-        guard case let .click(x, y, .left, 1) = command else { return "invalid_close_target" }
-        guard let mapping, !mapping.tiles.isEmpty else { return "no_frame_mapping" }
-        guard let windows = visible() else { return "window_list_unavailable" }
-        guard let window = windows.first(where: { $0.id == id }) else { return "window_not_visible" }
-        guard let rect = window.closeButton() else { return "close_button_unverified" }
-        let p = mapping.toGlobal(Double(x), Double(y))
-        return rect.contains(CGPoint(x: p.x, y: p.y)) ? nil : "close_target_changed"
+    /// The original point authenticates the proposed command. It is never
+    /// used as the destination of a mouse event after planning.
+    struct CloseBinding {
+        let original: ZoomWindow
+        let element: AXNode
+        let x: Int
+        let y: Int
+
+        func accepts(_ id: UInt32, _ command: Command) -> Bool {
+            id == original.id && command == .click(x: x, y: y, button: .left, count: 1)
+        }
+
+        func press(active: () -> Bool) -> ExecOutcome {
+            guard let list = ZoomWindow.visible() else {
+                return ExecOutcome(ok: false, error: "window_list_unavailable", via: "none")
+            }
+            return original.revalidate(in: list, resolve: { current in
+                guard let live = current.closeButton(), CFEqual(live.window.element, element.element),
+                      live.button.actions.contains(kAXPressAction) else { return nil }
+                return { live.button.perform(kAXPressAction) }
+            }, active: active)
+        }
+    }
+
+    func revalidate(in list: [ZoomWindow], resolve: (ZoomWindow) -> (() -> Bool)?,
+                    active: () -> Bool) -> ExecOutcome {
+        let candidates = list.filter { $0.name == name }
+        guard candidates.count == 1, let live = candidates.first, live.id == id, live.pid == pid else {
+            return ExecOutcome(ok: false, error: "close_target_changed", via: "none")
+        }
+        guard let press = resolve(live) else {
+            return ExecOutcome(ok: false, error: "close_button_unverified", via: "none")
+        }
+        guard active() else { return ExecOutcome(ok: false, error: "stopped", via: "none") }
+        // An AX error may still mean the app received the press. Never retry
+        // with a coordinate click, which could land on the window underneath.
+        let ok = press()
+        return ExecOutcome(ok: ok, error: ok ? nil : "close_press_failed", via: "ax-press")
     }
 }

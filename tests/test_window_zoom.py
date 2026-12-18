@@ -189,3 +189,20 @@ def test_direct_request_does_not_override_target_checks(options):
 def test_not_direct(text):
     from freefall.server.window_zoom import explicit_close
     assert not explicit_close(text, "Activity Monitor")
+
+
+def test_native_close_survives_nine_seconds_of_pixel_changes_only():
+    from dataclasses import replace
+    from freefall.commands import parse_line
+    from freefall.server.dispatch import stale
+
+    original = replace(desktop(), jpeg=jpeg("white"))
+    latest = replace(original, jpeg=jpeg("blue"), t=9, seq=2)
+    cmd = parse_line("click 900 480", width=2560, height=781)
+    assert stale(cmd, original, latest, 9, native_close=True)  # ordinary click
+    cmd.args["_window_close"] = 123
+    assert stale(cmd, original, latest, 9)  # old client, no native press
+    assert not stale(cmd, original, latest, 9, native_close=True)
+    assert stale(cmd, original, replace(latest, width=2000), 9, native_close=True)
+    changed = replace(latest, meta={**latest.meta, "overview": {}})
+    assert stale(cmd, original, changed, 9, native_close=True)

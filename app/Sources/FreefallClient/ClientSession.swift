@@ -128,6 +128,7 @@ public struct SessionEvents {
 public final class ClientSession {
     public let config: SessionConfig
     let overview: OverviewLayout?
+    private var closeBinding: ZoomWindow.CloseBinding?
     /// Pill timeout, copied from `config` so Settings can change it on the
     /// session that is already open.
     public var confirmCountdown: Double
@@ -275,7 +276,7 @@ public final class ClientSession {
     var capabilities: [String] {
         var c = Freefall.capabilities
         if overview != nil && config.adaptiveZoom {
-            c += ["overview.detail", "overview.window"]
+            c += ["overview.detail", "overview.window", "overview.native_close"]
             if config.permitsExplicitClose { c.append("overview.explicit_close") }
         }
         if overlay != nil {
@@ -675,10 +676,15 @@ public final class ClientSession {
         if q.zoom_request != nil || q.zoom_check != nil {
             guard let overview, config.adaptiveZoom, config.usesOverview, !stopped,
                   framesHeld == nil, capturer?.stopped == false else { return }
+            closeBinding = nil
+            let ticket = generation
             axWork.async { [weak self] in
-                let reply = ZoomWindow.query(q, layout: overview)
+                var captured: ZoomWindow.CloseBinding?
+                let reply = ZoomWindow.query(q, layout: overview, binding: &captured)
+                let binding = captured
                 DispatchQueue.main.async {
-                    guard let self, !self.stopped, self.framesHeld == nil, self.mayTalk else { return }
+                    guard let self, self.generation == ticket, !self.stopped, self.framesHeld == nil, self.mayTalk else { return }
+                    self.closeBinding = binding
                     self.send(EventType.axResult, reply)
                 }
             }
@@ -1260,6 +1266,33 @@ public final class ClientSession {
             return
         }
         let ticket = generation
+        // Only a one-shot, locally bound native close can use live AX
+        // validation instead of the screenshot history. No HID fallback.
+        if let id = cmd.close_window {
+            let binding = closeBinding
+            closeBinding = nil
+            guard config.mode == .drive, backend.mode == .drive, config.driveConsent,
+                  config.usesOverview, config.adaptiveZoom, let overview, let binding,
+                  framesHeld == nil, capturer?.stopped == false, overview.matches(Displays.all()),
+                  let action = CommandParser.parse(cmd.line, width: overview.width, height: overview.height)?.command,
+                  binding.accepts(id, action) else {
+                finish(cmd, ExecOutcome(ok: false, error: "invalid_close_target", via: "none"))
+                return
+            }
+            work.async { [weak self] in
+                guard let self, self.generation == ticket else { return }
+                backend.injected.begin()
+                defer { backend.injected.end() }
+                let out = binding.press {
+                    backend.held.isEmpty && overview.matches(Displays.all()) && self.generation == ticket
+                }
+                DispatchQueue.main.async {
+                    guard self.generation == ticket else { return }
+                    self.finish(cmd, out)
+                }
+            }
+            return
+        }
         let mapping = cmd.frame_seq.flatMap { frames[$0] } ?? latest
         if config.usesOverview {
             guard let overview, capturer?.stopped == false, overview.matches(Displays.all()),
@@ -1273,10 +1306,6 @@ public final class ClientSession {
             var reason = "unparsed"
             if case .rejected(let r)? = parsed?.result { reason = r }
             finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
-            return
-        }
-        if cmd.close_window != nil && (config.mode != .drive || !config.usesOverview || !config.adaptiveZoom || command.element != nil) {
-            finish(cmd, ExecOutcome(ok: false, error: "invalid_close_target", via: "none"))
             return
         }
         if command.element != nil {
@@ -1340,11 +1369,6 @@ public final class ClientSession {
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
-            if let id = cmd.close_window, let failure = ZoomWindow.closeFailure(id, command: command, mapping: mapping) {
-                DispatchQueue.main.async { self.finish(cmd, ExecOutcome(ok: false, error: failure, via: "none")) }
-                return
-            }
-            guard self.generation == ticket else { return }
             let out = backend.execute(command, mapping: mapping)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
@@ -1445,6 +1469,7 @@ public final class ClientSession {
         inFlight = nil
         busy = false
         generation = UUID()
+        closeBinding = nil
         let released = work.sync {
             simulation.releaseAll()
             return executor.releaseAll()
