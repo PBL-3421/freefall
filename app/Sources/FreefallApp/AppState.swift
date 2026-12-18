@@ -286,6 +286,9 @@ final class AppState: ObservableObject {
     }
 
     // Spoken replies (Settings > Voice). Applied to the next session.
+    @Published var k2Personality: Bool {
+        didSet { defaults.set(k2Personality, forKey: "k2Personality") }
+    }
     @Published var voiceOn: Bool { didSet { defaults.set(voiceOn, forKey: "voiceOn"); speechChanged() } }
     @Published var voiceEngine: SpeechSettings.Engine { didSet { defaults.set(voiceEngine.rawValue, forKey: "voiceEngine"); speechChanged() } }
     @Published var voiceName: String { didSet { defaults.set(voiceName, forKey: "voiceName"); speechChanged() } }
@@ -548,6 +551,7 @@ final class AppState: ObservableObject {
         voiceLocal = d.bool(forKey: "voiceLocal")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
+        k2Personality = d.object(forKey: "k2Personality") as? Bool ?? true
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
         voiceEngine = SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system  // cloud is opt-in
         voiceName = d.string(forKey: "voiceName") ?? ""
@@ -966,6 +970,7 @@ final class AppState: ObservableObject {
         cfg.drawingsVisible = drawingsVisible
         overlay.drawing.setVisibleToModel(drawingsVisible)
         cfg.speakLive = liveVoice
+        cfg.k2Personality = k2Personality && !quietSessions && !firstLook
         cfg.speech = speechSettings
         // Read only when the cloud voice is picked; it stays in this process.
         cfg.speechKey = { KeychainStore.read(account: "OPENAI_API_KEY") }

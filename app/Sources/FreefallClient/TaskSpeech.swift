@@ -56,7 +56,7 @@ struct TaskSpeech {
         return true
     }
 
-    mutating func update(_ task: TaskUpdated, mode: InputMode) -> String? {
+    mutating func update(_ task: TaskUpdated, mode: InputMode, k2: Bool = false) -> String? {
         if task.state == "active", active != task.task_id {
             self = TaskSpeech()
             active = task.task_id
@@ -72,9 +72,16 @@ struct TaskSpeech {
             return unique(note.count <= 320 ? note : "The task stopped. Check the details on screen.")
         }
         guard acted, !replied, mode == .drive || mode == .background else { return nil }
-        if note == "Verified the target window closed." { return "I verified that the window closed." }
+        if note == "Verified the target window closed." {
+            guard k2 else { return "I verified that the window closed." }
+            return [
+                "I closed the window and verified it. I prefer evidence to optimism.",
+                "The window is closed. I checked, since clicking a button and getting a result are two different things.",
+                "I verified that the window closed. A remarkably cooperative window."
+            ].randomElement()
+        }
         if note.isEmpty || note.hasPrefix("instant:") || note == "done" || note.count > 240 || note.hasPrefix("verified complete by step_done") {
-            return "The task is complete."
+            return k2 ? "The task is complete. I’ll spare you the procedural details." : "The task is complete."
         }
         return unique(note)
     }

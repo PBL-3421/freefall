@@ -413,6 +413,11 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             SpeechRecognitionSection(state: state)
+            Section(header: FormHeader("Reply style")) {
+                Toggle("K2 personality", isOn: $state.k2Personality)
+                Text("Adds dry humour and fuller explanations to written and spoken replies. Takes effect on the next connection. Your voice selection stays the same.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
             Section(header: FormHeader("Spoken replies")) {
                 Toggle(isOn: $state.voiceOn) {
                     VStack(alignment: .leading, spacing: 2) {

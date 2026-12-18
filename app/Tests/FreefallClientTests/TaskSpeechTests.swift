@@ -25,6 +25,28 @@ struct TaskSpeechTests {
         #expect(fake.spoken.count == 2)
     }
 
+    @MainActor @Test func k2StyleReachesPlannerAndVerifiedSpeechOnlyWhenEnabled() {
+        var cfg = SessionConfig()
+        cfg.mode = .drive
+        #expect(!ClientSession(config: cfg).capabilities.contains("replies.k2"))
+        cfg.k2Personality = true
+        let session = ClientSession(config: cfg)
+        #expect(session.capabilities.contains("replies.k2"))
+        let fake = FakeSpeech()
+        session.speaker = fake
+        session.handle(Envelope(type: EventType.taskUpdated, ts: 0, data: ["task_id": "1", "state": "active"]))
+        _ = session.taskSpeech.command(.click(x: 3, y: 4, button: .left, count: 1), mode: .drive)
+        #expect(fake.spoken.isEmpty)
+        let finished = Envelope(type: EventType.taskUpdated, ts: 1,
+                                data: ["task_id": "1", "state": "done", "notes": ["Verified the target window closed."]])
+        session.handle(finished)
+        session.handle(finished)
+        #expect(fake.spoken.count == 1)
+        #expect(fake.spoken.first?.contains("window") == true)
+        #expect(fake.spoken.first?.contains("closed") == true)
+        #expect(fake.spoken.first != "I verified that the window closed.")
+    }
+
     @Test func verifiedClosureOnlyAfterCompletion() {
         var speech = TaskSpeech()
         let closed = task("done", "Verified the target window closed.")

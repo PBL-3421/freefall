@@ -25,6 +25,7 @@ public struct SessionConfig {
     public var confirmCountdown: Double = 10
     public var capture = CaptureOptions()
     public var allDisplays = false
+    public var k2Personality = false
     public var adaptiveZoom = false
     public var allowExplicitWindowClose = false
     var permitsExplicitClose: Bool {
@@ -287,6 +288,7 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
+        if config.k2Personality { c.append("replies.k2") }
         if overview != nil && config.adaptiveZoom {
             c += ["overview.detail", "overview.window", "overview.native_close"]
             if config.permitsExplicitClose { c.append("overview.explicit_close") }
@@ -1004,7 +1006,7 @@ public final class ClientSession {
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
-                announce(taskSpeech.update(t, mode: config.mode), kind: "outcome")
+                announce(taskSpeech.update(t, mode: config.mode, k2: config.k2Personality), kind: "outcome")
                 events.task(t)
             }
         case EventType.axQuery:
