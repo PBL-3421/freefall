@@ -13,6 +13,7 @@ from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain
+from ..brain.prompt import overview_tiles
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
 from ..elements import _clean_text
@@ -130,6 +131,33 @@ def crop_png(frame, a):
 # brain crops inspect's zoom from it before the client runs the line): a
 # screen that changed since cannot make them act on the wrong thing.
 READS_ITS_FRAME = frozenset({"inspect"})
+
+
+def same_click_target(cmd, original, fresh):
+    """Compare actual decoded pixels, not an aggregate display change box."""
+    if (fresh is None or fresh.seq <= original.seq or fresh.t <= original.t
+            or (original.width, original.height) != (fresh.width, fresh.height)
+            or any(original.meta.get(k) != fresh.meta.get(k) for k in ("display", "overview", "hold_generation"))):
+        return False
+    x, y = cmd.args["x"], cmd.args["y"]
+    if not (0 <= x < original.width and 0 <= y < original.height):
+        return False
+    if original.meta.get("display") == 0:
+        tiles = overview_tiles(original.meta.get("overview"), original.width, original.height)
+        if sum(left <= x <= right and top <= y <= bottom for left, top, right, bottom in tiles) != 1:
+            return False
+    box = (max(0, x - 48), max(0, y - 48), min(original.width, x + 49), min(original.height, y + 49))
+
+    def region(f):
+        with Image.open(BytesIO(f.jpeg), formats=["JPEG"]) as im:
+            if im.size != (f.width, f.height):
+                raise ValueError("frame size mismatch")
+            return im.crop(box).convert("RGB").tobytes()
+
+    try:
+        return region(original) == region(fresh)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return False
 
 
 def stale(cmd, frame, latest, now, *, native_close=False):
@@ -370,7 +398,11 @@ class WireSink(Executor):
             cmd.verb == "click" and cmd.args.get("_window_close") and s.mode == "drive"
             and s.owner and s.consent and "overview.native_close" in s.capabilities
         )
-        if stale(cmd, frame, s.ring.newest(), s.clock.now(), native_close=native_close):
+        recheck = (cmd.verb in ("click", "double") and not cmd.args.get("_window_close")
+                   and s.mode == "drive" and s.owner and s.consent and "click.recheck" in s.capabilities
+                   and s.capture_mode == "screen" and not s.target_app and s.frame_guard is None
+                   and s.clock.now() - frame.t > 1.0)
+        if not recheck and stale(cmd, frame, s.ring.newest(), s.clock.now(), native_close=native_close):
             return ExecResult(cmd, error="stale_target")
         if cmd.verb == "inspect":
             await s.emit("ink.draw", shape="rect", params=cmd.args, color="#4285ff", ttl_ms=1200)
@@ -412,6 +444,21 @@ class WireSink(Executor):
             # A hold can arrive during the gate, confirmation or label. Even
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())
+        if recheck:
+            # Wait for the next regular capture after the safety decision. Never
+            # retry a posted click or move it to a different coordinate.
+            after = s.clock.now()
+            arrived = await s.ring.wait_for(lambda f: f.t > after and f.seq > frame.seq, 1.6)
+            fresh = s.ring.newest()
+            if self.stopping() or s.stopping:
+                return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
+            if s.frame_hold(frame) is not None or s.frame_hold(fresh) is not None:
+                return ExecResult(cmd, error=s.held_message())
+            if not arrived or not same_click_target(cmd, frame, fresh) or s.clock.now() - fresh.t > 0.75:
+                drive_trace(s, "click_recheck", "changed" if arrived else "timeout")
+                return ExecResult(cmd, error="stale_target")
+            item.update(seq=fresh.seq, frame_seq=fresh.seq, rechecked=True)
+            drive_trace(s, "click_recheck", "matched")
         s.sent_cmd_id = s.cmd_id
         if cmd.verb == "click":
             drive_trace(s, "client", "revalidating_native_close" if native_close else "sending_click")

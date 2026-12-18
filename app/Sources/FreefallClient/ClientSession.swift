@@ -288,6 +288,10 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
+        if config.mode == .drive, config.driveConsent, config.ownerToken != nil, config.captureEnabled,
+           config.captureMode == .screen, config.targetApp == nil {
+            c += ["desktop.folder", "click.recheck"]
+        }
         if config.k2Personality { c.append("replies.k2") }
         if overview != nil && config.adaptiveZoom {
             c += ["overview.detail", "overview.window", "overview.native_close"]
@@ -1361,6 +1365,14 @@ public final class ClientSession {
         // own frame: a screen that changed since is not a reason to fail it
         // (public #938).
         let readsItsFrame: Bool = { if case .inspect = command { return true } else { return false } }()
+        if cmd.rechecked == true {
+            guard ["click", "double"].contains(command.verb), backend.mode == .drive, framesHeld == nil,
+                  capturer?.stopped == false, let seq = cmd.frame_seq, frames[seq] != nil,
+                  history.acceptsRecheck(seq: seq, now: clock.now()) else {
+                finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+                return
+            }
+        }
         if !readsItsFrame, let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
             return
