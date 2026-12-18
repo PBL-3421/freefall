@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 
-from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
+from ..commands import GRID, MAX_STROKE_POINTS, MAX_STROKES_PER_TURN, grid_to_px
 from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
 from ..types import Frame
 
@@ -314,14 +315,13 @@ def overview_tiles(displays, width, height):
     try:
         left, top, w, h = bounds(displays[0])
         scale = max(width, height) / max(w, h)
-        sx, sy = (width / w, height / h) if width == height == 1000 else (scale, scale)
         tiles = []
         for key, display in displays.items():
             if key == 0:
                 continue
             x, y, dx, dy = bounds(display)
-            x1, y1 = int((x - left) * sx + 0.5), int((y - top) * sy + 0.5)
-            x2, y2 = int((x + dx - left) * sx + 0.5), int((y + dy - top) * sy + 0.5)
+            x1, y1 = int((x - left) * scale + 0.5), int((y - top) * scale + 0.5)
+            x2, y2 = int((x + dx - left) * scale + 0.5), int((y + dy - top) * scale + 0.5)
             if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
                 return []
             tiles.append((x1, y1, x2 - 1, y2 - 1))
@@ -330,12 +330,32 @@ def overview_tiles(displays, width, height):
     return sorted(tiles)
 
 
-def overview_hint(displays, width, height, *, zoom=False):
+def _grid_bounds(low: int, high: int, size: int) -> tuple[int, int]:
+    """Invert the actual click decoder on an inclusive pixel interval."""
+
+    def decode(value: int) -> int:
+        return grid_to_px(value, size)
+
+    values = range(GRID)
+    return bisect_left(values, low, key=decode), bisect_left(values, high + 1, key=decode) - 1
+
+
+def overview_hint(displays, width, height, *, zoom=False, grid=False):
     tiles = overview_tiles(displays, width, height)
     if not tiles:
         return ""
+    if grid:
+        # Preserve the pixel tile order, including when adjacent edges quantize together.
+        normalized = []
+        for left, top, right, bottom in tiles:
+            x1, x2 = _grid_bounds(left, right, width)
+            y1, y2 = _grid_bounds(top, bottom, height)
+            if x1 > x2 or y1 > y2:
+                return ""  # no safe coordinate for this display; never renumber the others
+            normalized.append((x1, y1, x2, y2))
+        tiles = normalized
     regions = "; ".join(f"{i}: {a},{b} to {c},{d}" for i, (a, b, c, d) in enumerate(tiles, 1))
-    if zoom:
+    if zoom and not grid:
         regions += ". Full-monitor zoom commands: " + "; ".join(
             f"{i}: inspect {a} {b} {c - a + 1} {d - b + 1}" for i, (a, b, c, d) in enumerate(tiles, 1)
         )
@@ -396,8 +416,9 @@ def build_context(
     if frame.meta.get("display") == 0 and frame.meta.get("overview"):
         hint = overview_hint(
             frame.meta["overview"],
-            1000 if grid else frame.width,
-            1000 if grid else frame.height,
+            frame.width,
+            frame.height,
+            grid=grid,
             zoom=bool(frame.meta.get("adaptive_zoom")) and not grid,
         )
         if hint:
