@@ -520,10 +520,23 @@ class SessionBrain(Brain):
     zoom_report = ""
     window_actions_blocked = False
 
+    def block_close(self, reason, message):
+        self.window_actions_blocked = True
+        drive_trace(self.executor.s, "close_blocked", reason)
+        self.killswitch.trigger(message + " No action taken.")
+
     async def prepare_window(self, turn, frame):
         s = self.executor.s
         task = self.transcript[-1] if self.transcript else self.task
-        if self.window_checked or not window_zoom.enabled(s, frame, task) or self._stopping():
+        if self.window_checked or self._stopping():
+            return
+        # Decide before planning. A missing overview must never turn a
+        # named close into an unrestricted coordinate click on another app.
+        protected = (s.mode == "drive" and resolve_platform(s.platform) == "macos"
+                     and window_zoom.needs_window_binding(task))
+        if not window_zoom.enabled(s, frame, task):
+            if protected:
+                self.block_close("overview_unavailable", "Enable All displays and Adaptive zoom to close a named window.")
             return
         self.window_checked = True
         self.zoom_report = "no unique window or numbered monitor"
@@ -531,6 +544,12 @@ class SessionBrain(Brain):
         if self._stopping():
             return
         target = window_zoom.WindowPlan.read(reply, frame, task)
+        if protected and (not target or not target.closing):
+            self.block_close("unmatched", "Could not match one window to the requested app. Check the app name and visibility.")
+            return
+        if protected and target.close is None:
+            self.block_close("control_unavailable", "The requested window's close button is unavailable or covered.")
+            return
         if not target:
             if reply.get("zoom_status") == "ambiguous" or window_zoom.close_requested(task):
                 self.window_actions_blocked = True
@@ -552,6 +571,9 @@ class SessionBrain(Brain):
         fresh = any(im.label.startswith("fresh close-up") for im in self.extra_images)
         self.zoom_report = f"monitor {monitor}, " + ("fresh close-up" if fresh else "overview crop only")
         if not fresh:
+            if protected:
+                self.block_close("no_detail", "Could not refresh the requested window.")
+                return
             self.window_actions_blocked = True
             self.feedback.append("Fresh window detail unavailable. Explain the limitation without acting.")
             return
@@ -756,8 +778,13 @@ class SessionBrain(Brain):
             self._recoveries = 0
             if cmd.args.get("_window_close"):
                 target_window.clicked = True
-                if not await target_window.check_closed(s, self._stopping):
-                    self.killswitch.trigger("The window is still present or its closure could not be verified.")
+                verified = await target_window.check_closed(s, self._stopping)
+                drive_trace(s, "closure_check", target_window.verification)
+                if not verified:
+                    self.killswitch.trigger({
+                        "present": "The original window is still open.",
+                        "minimized": "The original window is minimized.",
+                    }.get(target_window.verification, "The close button was pressed, but closure could not be verified."))
                 else:
                     self._done_summary = "Verified the target window closed."
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):

@@ -264,11 +264,14 @@ struct SettingsView: View {
                     Toggle("All displays", isOn: $state.allDisplays)
                         .disabled(!state.canUseAllDisplays && !state.allDisplays)
                     if state.allDisplays && state.canUseAllDisplays {
+                        Toggle("Remember All displays", isOn: $state.rememberAllDisplays)
+                        Text("Share every display with the local model on future launches. Turning off All displays clears this choice.")
+                            .font(T.callout).foregroundStyle(P.ink2)
                         Toggle("Adaptive zoom", isOn: $state.adaptiveZoom)
                         Text("Freefall looks for a named app and requests a fresh close-up before planning. Guide only points. Drive checks the close button before clicking.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
-                    Text("Shares every visible window across all monitors with the local model. Use Drive, Guide or Dry-run with Local and automatic brain startup. Off after quitting.")
+                    Text("Shares every visible window across all monitors with the local model. Use Drive, Guide or Dry-run with Local and automatic brain startup. Off after quitting unless you choose to remember it.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
                 Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)

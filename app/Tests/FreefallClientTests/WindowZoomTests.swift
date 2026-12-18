@@ -76,3 +76,12 @@ import Testing
         #expect(failed.error == "close_press_failed" && count == 1)
     }
 }
+
+@Test func offscreenAloneNeverProvesClosure() {
+    typealias B = ZoomWindow.CloseBinding
+    #expect(B.status(listed: false, minimized: nil, invalid: true) == "retired")
+    #expect(B.status(listed: false, minimized: true, invalid: false) == "minimized")
+    #expect(B.status(listed: true, minimized: false, invalid: false) == "present")
+    #expect(B.status(listed: nil, minimized: nil, invalid: true) == "unavailable")
+    #expect(B.status(listed: false, minimized: nil, invalid: false) == "unavailable")
+}

@@ -21,11 +21,14 @@ def jpeg(color):
 
 async def replay(mode, *, reply='click 900 480\ndone "Closed"\n', approved=True, verified=True,
                  fresh=True, found=True, click_error=None, opt_in=False, owner=True, direct=True,
+                 overview=True, app_name="Activity Monitor", button=True,
                  task="Describe all seven screens and then close the Activity Monitor.", decider="fake"):
     s = Session(Config(provider="ollama:fixture", decider=decider, app_response_timeout_s=0.1))
     s.local = False
     s.mode, s.modes, s.consent = mode, {mode}, True
     s.capabilities = {"overview.window", "overview.detail", "ax.query", "draw"}
+    if not overview:
+        s.capabilities.clear()
     s.owner = owner
     if opt_in:
         s.capabilities.add("overview.explicit_close")
@@ -41,8 +44,8 @@ async def replay(mode, *, reply='click 900 480\ndone "Closed"\n', approved=True,
                 return {"zoom_status": "closed" if verified else "present"}
             assert "activity monitor" in data["zoom_request"].lower()
             calls.append("lookup")
-            return dict(zoom_status="found" if found else "ambiguous", frame=[2560, 781], zoom_id=123, app="Activity Monitor",
-                        windows=[[880, 460, 300, 200]], zoom_close=[900, 480])
+            return dict(zoom_status="found" if found else "ambiguous", frame=[2560, 781], zoom_id=123, app=app_name,
+                        windows=[[880, 460, 300, 200]], zoom_close=[900, 480] if button else None)
         if kind == "confirm.request":
             calls.append("confirm")
             return approved
@@ -101,7 +104,7 @@ def test_refuses_unsafe_close(options):
 def test_still_present():
     result, calls, _ = asyncio.run(replay("drive", verified=False))
     assert result.status != "done"
-    assert calls.count("click 900 480") == 1 and calls.count("verify") == 4
+    assert calls.count("click 900 480") == 1 and calls.count("verify") == 6
 
 
 def test_numbered_monitor_without_zoom_keyword():
@@ -206,3 +209,39 @@ def test_native_close_survives_nine_seconds_of_pixel_changes_only():
     assert stale(cmd, original, replace(latest, width=2000), 9, native_close=True)
     changed = replace(latest, meta={**latest.meta, "overview": {}})
     assert stale(cmd, original, changed, 9, native_close=True)
+
+
+@pytest.mark.parametrize("options", [dict(overview=False), dict(found=False), dict(fresh=False),
+                                     dict(button=False), dict(app_name="System Settings")])
+def test_no_substitute_before_planning(options):
+    result, calls, turns = asyncio.run(replay(
+        "drive", task="Close the Activity Monitor window.", opt_in=True,
+        reply='say "Closing System Settings instead"\nclick 32 32\n', **options))
+    assert result.status == "stopped"
+    assert not turns and all(c == "lookup" or c.startswith("inspect ") for c in calls)
+
+
+@pytest.mark.parametrize("statuses,expected", [
+    (["retired", "retired"], True),
+    (["present"] * 4 + ["closed"], True),
+    (["unavailable", "present", "closed"], True),
+    (["retired", "unavailable"] * 3, False),
+    (["minimized"], False),
+    (["unavailable"] * 6, False),
+])
+def test_verification_evidence(monkeypatch, statuses, expected):
+    from freefall.server import window_zoom
+    plan = window_zoom.WindowPlan(123, (0, 0, 100, 100), 3, (10, 10), True)
+    replies = iter(statuses)
+
+    async def query(s, zoom_check):
+        assert zoom_check == 123
+        return {"zoom_status": next(replies)}
+
+    async def no_wait(delay):
+        pass
+
+    monkeypatch.setattr(window_zoom, "query", query)
+    monkeypatch.setattr(window_zoom.asyncio, "sleep", no_wait)
+    assert asyncio.run(plan.check_closed(None, lambda: False)) is expected
+    assert plan.verified is expected

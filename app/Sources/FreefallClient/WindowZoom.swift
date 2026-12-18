@@ -65,14 +65,22 @@ struct ZoomWindow {
         return [Int(rect.minX), Int(rect.minY), Int(rect.width), Int(rect.height)]
     }
 
-    static func query(_ q: AXQuery, layout: OverviewLayout, binding: inout CloseBinding?) -> AXResult {
+    static func query(_ q: AXQuery, layout: OverviewLayout, binding: inout CloseBinding?, pressed: CloseBinding?) -> AXResult {
         var reply = AXResult(queryID: q.query_id, app: nil, elements: [], frame: [layout.width, layout.height])
         reply.zoom_status = "unavailable"
         guard layout.matches(Displays.all()) else { return reply }
         if let id = q.zoom_check {
             guard let list = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]],
                   !list.isEmpty else { return reply }
-            reply.zoom_status = list.contains { $0[kCGWindowNumber as String] as? UInt32 == id } ? "present" : "closed"
+            guard let pressed, pressed.original.id == id else { return reply }
+            let entry = list.first { $0[kCGWindowNumber as String] as? UInt32 == id }
+            if entry == nil {
+                reply.zoom_status = "closed"
+            } else if entry?[kCGWindowIsOnscreen as String] as? Bool == true {
+                reply.zoom_status = "present"
+            } else {
+                reply.zoom_status = pressed.offscreenStatus()
+            }
             return reply
         }
         guard let task = q.zoom_request, let list = visible() else { return reply }
@@ -102,6 +110,25 @@ struct ZoomWindow {
 
         func accepts(_ id: UInt32, _ command: Command) -> Bool {
             id == original.id && command == .click(x: x, y: y, button: .left, count: 1)
+        }
+
+        // A closed window may leave an off-screen WindowServer record.
+        // Require positive AX evidence as well, never just a missing screenshot.
+        func offscreenStatus() -> String {
+            let app = AXNode.application(pid: original.pid)
+            AXUIElementSetMessagingTimeout(app.element, 0.3)
+            let windows = app.attr(kAXWindowsAttribute) as? [AXUIElement]
+            var value: CFTypeRef?
+            let result = AXUIElementCopyAttributeValue(element.element, kAXMinimizedAttribute as CFString, &value)
+            return Self.status(listed: windows?.contains { CFEqual($0, element.element) },
+                               minimized: value as? Bool, invalid: result == .invalidUIElement)
+        }
+
+        static func status(listed: Bool?, minimized: Bool?, invalid: Bool) -> String {
+            if minimized == true { return "minimized" }
+            if listed == true { return "present" }
+            if listed == false && invalid { return "retired" }
+            return "unavailable"
         }
 
         func press(active: () -> Bool) -> ExecOutcome {

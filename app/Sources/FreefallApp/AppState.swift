@@ -218,8 +218,15 @@ final class AppState: ObservableObject {
     @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: "onboarded") } }
     /// `screen` (default): the whole display goes to the model. `app`: Private
     /// mode, only `privateApp`'s windows.
-    // Deliberately session-only: a new launch never silently broadens capture.
-    @Published var allDisplays = false { didSet { if oldValue != allDisplays { captureChanged(true) } } }
+    @Published var rememberAllDisplays = false {
+        didSet { defaults.set(rememberAllDisplays && allDisplays, forKey: "rememberAllDisplays") }
+    }
+    @Published var allDisplays = false {
+        didSet {
+            if !allDisplays { rememberAllDisplays = false }
+            if oldValue != allDisplays { captureChanged(true) }
+        }
+    }
     @Published var adaptiveZoom = true {
         didSet { captureChanged(allDisplays && oldValue != adaptiveZoom) }
     }
@@ -542,6 +549,10 @@ final class AppState: ObservableObject {
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
         tasks = HistoryStore.load()
+        if d.bool(forKey: "rememberAllDisplays") && canUseAllDisplays {
+            allDisplays = true
+            rememberAllDisplays = true
+        }
         // Before the set existed a plain flag was stored. An old `true`
         // counts as accepted for the current recipients (Live off): turning
         // Live on, or a new company, asks again.

@@ -129,6 +129,8 @@ public final class ClientSession {
     public let config: SessionConfig
     let overview: OverviewLayout?
     private var closeBinding: ZoomWindow.CloseBinding?
+    // Verification can inspect the original AX object but cannot press it again.
+    private var pressedWindow: ZoomWindow.CloseBinding?
     /// Pill timeout, copied from `config` so Settings can change it on the
     /// session that is already open.
     public var confirmCountdown: Double
@@ -677,10 +679,12 @@ public final class ClientSession {
             guard let overview, config.adaptiveZoom, config.usesOverview, !stopped,
                   framesHeld == nil, capturer?.stopped == false else { return }
             closeBinding = nil
+            if q.zoom_request != nil { pressedWindow = nil }
+            let previous = pressedWindow
             let ticket = generation
             axWork.async { [weak self] in
                 var captured: ZoomWindow.CloseBinding?
-                let reply = ZoomWindow.query(q, layout: overview, binding: &captured)
+                let reply = ZoomWindow.query(q, layout: overview, binding: &captured, pressed: previous)
                 let binding = captured
                 DispatchQueue.main.async {
                     guard let self, self.generation == ticket, !self.stopped, self.framesHeld == nil, self.mayTalk else { return }
@@ -1288,6 +1292,7 @@ public final class ClientSession {
                 }
                 DispatchQueue.main.async {
                     guard self.generation == ticket else { return }
+                    if out.ok { self.pressedWindow = binding }
                     self.finish(cmd, out)
                 }
             }
@@ -1470,6 +1475,7 @@ public final class ClientSession {
         busy = false
         generation = UUID()
         closeBinding = nil
+        pressedWindow = nil
         let released = work.sync {
             simulation.releaseAll()
             return executor.releaseAll()

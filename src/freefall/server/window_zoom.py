@@ -17,6 +17,12 @@ def close_requested(task):
     return bool(_CLOSE.search(task)) and not _NEGATED.search(task)
 
 
+def needs_window_binding(task):
+    """Keep tab-only requests separate from macOS window closures."""
+    return any(not re.match(r"(?:(?:the|this|that|current|active)\s+)*tabs?\b", task[m.end():], re.I)
+               for m in _CLOSE.finditer(task))
+
+
 def explicit_close(task, name):
     """Only a complete, single user instruction naming the matched app."""
     if not isinstance(name, str) or not name or not close_requested(task):
@@ -67,6 +73,7 @@ class WindowPlan:
     explicit_request: str | None = None
     clicked: bool = False
     verified: bool = False
+    verification: str = "unavailable"
 
     @property
     def inspect(self):
@@ -110,15 +117,24 @@ class WindowPlan:
         )
 
     async def check_closed(self, s, stopped):
-        # An off-screen or minimized window is still present in the full window list.
-        for delay in (0.15, 0.35, 0.6, 0.9):
-            await asyncio.sleep(delay)
-            if stopped():
-                return False
-            result = await query(s, zoom_check=self.window)
-            if result.get("zoom_status") == "closed":
-                self.verified = True
-                return True
-            if result.get("zoom_status") != "present":
-                break
+        # The window server can retain an ID after the app retires its
+        # Accessibility window. Require two independent polls for that case.
+        retired = False
+        try:
+            async with asyncio.timeout(6):
+                for delay in (0.15, 0.35, 0.6, 0.9, 1.2, 1.5):
+                    await asyncio.sleep(delay)
+                    if stopped():
+                        return False
+                    result = await query(s, zoom_check=self.window)
+                    status = result.get("zoom_status")
+                    self.verification = status if status in ("closed", "retired", "present", "minimized") else "unavailable"
+                    if status == "closed" or (status == "retired" and retired):
+                        self.verified = True
+                        return True
+                    if status == "minimized":
+                        return False
+                    retired = status == "retired"
+        except TimeoutError:
+            self.verification = "unavailable"
         return False
