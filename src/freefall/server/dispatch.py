@@ -459,6 +459,8 @@ class WireSink(Executor):
         )
         result = ExecResult(cmd, posted_t=s.clock.now(), posted_client_t=client_t)
         observed = reply.get("observed")
+        if cmd.verb == "open" and isinstance(observed, dict) and observed.get("open") in OPEN_KINDS:
+            result.opened_kind = observed["open"]
         if item.get("detail") and s.frame_guard is None and s.frame_hold(frame) is None and not self.stopping():
             result.detail = detail_frame(observed, cmd, frame)
         if cmd.verb == "open" and s.mode == "drive" and isinstance(observed, dict):
@@ -472,6 +474,9 @@ class WireSink(Executor):
 # them, so another turn is safe. A safety denial, a failed post or anything
 # unknown still stops the task, and so does every refusal in Drive mode, where
 # the real pointer and keyboard are in play.
+# What a client's `observed.open` may say an `open` opened (docs/PROTOCOL.md).
+OPEN_KINDS = frozenset({"app", "folder", "url", "draft"})
+
 RECOVERY_HINTS = {
     "no_target_app": 'no app is receiving input yet. Write open "App name" for the app you need, or click '
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
